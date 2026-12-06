@@ -26,7 +26,7 @@ export function getDatabase(): Promise<SQLite.SQLiteDatabase> {
 // so reset-all-data never silently misses one.
 const RESETTABLE_TABLES = [
   'investment_documents', 'investment_updates', 'investments',
-  'debt_payments', 'lending_payments', 'transaction_items', 'transactions', 'lendings',
+  'fund_holdings', 'funds', 'debt_payments', 'lending_payments', 'transaction_items', 'transactions', 'lendings',
   'allocations', 'debts', 'accounts', 'account_types', 'categories',
   'lending_people', 'recurring_transactions', 'settings',
 ];

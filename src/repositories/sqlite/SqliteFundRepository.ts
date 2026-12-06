@@ -1,0 +1,102 @@
+import { getDatabase } from '../../db/database';
+import { newId } from '../../utils/id';
+import { nowIso } from '../../utils/date';
+import { roundCentavos, formatPHP } from '../../utils/currency';
+import { isSpending } from '../../utils/accounts';
+import { FIXED_USER_ID } from '../../constants/user';
+import { SqliteAccountRepository } from './SqliteAccountRepository';
+import { SqliteTransactionRepository } from './SqliteTransactionRepository';
+import type { Fund } from '../../domain/types';
+
+const accounts = new SqliteAccountRepository();
+const transactions = new SqliteTransactionRepository();
+
+export class SqliteFundRepository {
+  async list(): Promise<Fund[]> {
+    const db = await getDatabase();
+    const funds = await db.getAllAsync<any>(
+      `SELECT * FROM funds WHERE userId = ? AND deletedAt IS NULL ORDER BY createdAt ASC`,
+      [FIXED_USER_ID],
+    );
+    // Holdings on a deleted account no longer count: that money is gone with the account.
+    const holdings = await db.getAllAsync<any>(
+      `SELECT h.fundId, h.accountId, h.amount FROM fund_holdings h
+       JOIN accounts a ON a.id = h.accountId AND a.deletedAt IS NULL
+       WHERE h.userId = ? AND h.deletedAt IS NULL AND h.amount > 0
+       ORDER BY h.createdAt ASC`,
+      [FIXED_USER_ID],
+    );
+    return funds.map((row) => ({
+      id: row.id, userId: row.userId, name: row.name, icon: row.icon,
+      holdings: holdings.filter((h) => h.fundId === row.id).map((h) => ({ accountId: h.accountId, amount: h.amount })),
+      createdAt: row.createdAt, updatedAt: row.updatedAt, deletedAt: row.deletedAt ?? null,
+      isDirty: row.isDirty === 1, syncedAt: row.syncedAt ?? null,
+    }));
+  }
+
+  async create(name: string, icon: string): Promise<void> {
+    const db = await getDatabase();
+    const now = nowIso();
+    await db.runAsync(
+      `INSERT INTO funds (id, userId, name, icon, createdAt, updatedAt, deletedAt, isDirty, syncedAt)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, 1, NULL)`,
+      [newId(), FIXED_USER_ID, name, icon, now, now],
+    );
+  }
+
+  /** Sets aside part of an account's free money. The account balance doesn't change. */
+  async allocate(fundId: string, accountId: string, rawAmount: number): Promise<void> {
+    const amount = roundCentavos(rawAmount);
+    if (amount <= 0) throw new Error('Enter an amount');
+    const account = await accounts.getById(accountId);
+    if (!account) throw new Error('Account not found');
+    if (!isSpending(account)) throw new Error('Only spending accounts can be allocated');
+    const db = await getDatabase();
+    const row = await db.getFirstAsync<{ total: number }>(
+      `SELECT COALESCE(SUM(amount), 0) AS total FROM fund_holdings
+       JOIN funds f ON f.id = fund_holdings.fundId AND f.deletedAt IS NULL
+       WHERE fund_holdings.accountId = ? AND fund_holdings.deletedAt IS NULL`,
+      [accountId],
+    );
+    const free = roundCentavos(account.currentBalance - (row?.total ?? 0));
+    if (amount > free) throw new Error(`Only ${formatPHP(Math.max(0, free))} of ${account.name} is free`);
+    const now = nowIso();
+    await db.runAsync(
+      `INSERT INTO fund_holdings (id, userId, fundId, accountId, amount, createdAt, updatedAt, deletedAt, isDirty, syncedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1, NULL)
+       ON CONFLICT (fundId, accountId) DO UPDATE SET amount = amount + excluded.amount, updatedAt = excluded.updatedAt, isDirty = 1`,
+      [newId(), FIXED_USER_ID, fundId, accountId, amount, now, now],
+    );
+  }
+
+  /** Records an expense from the account, paid out of what this fund holds there. */
+  async spend(fundId: string, input: { accountId: string; amount: number; categoryId: string; note: string }): Promise<void> {
+    const amount = roundCentavos(input.amount);
+    if (amount <= 0) throw new Error('Enter an amount');
+    const db = await getDatabase();
+    const holding = await db.getFirstAsync<{ amount: number }>(
+      `SELECT amount FROM fund_holdings WHERE fundId = ? AND accountId = ? AND deletedAt IS NULL`,
+      [fundId, input.accountId],
+    );
+    if (!holding || amount > roundCentavos(holding.amount)) {
+      throw new Error(`Only ${formatPHP(holding?.amount ?? 0)} left in this fund here`);
+    }
+    // ponytail: two writes, not one transaction — transactions.create opens its own. Expense first, so a failure
+    // there changes nothing; a failure after leaves the fund holding a little extra, never money missing.
+    await transactions.create({ type: 'Expense', date: nowIso(), amount, accountId: input.accountId, categoryId: input.categoryId, note: input.note });
+    await db.runAsync(
+      `UPDATE fund_holdings SET amount = ROUND(amount - ?, 2), updatedAt = ?, isDirty = 1 WHERE fundId = ? AND accountId = ?`,
+      [amount, nowIso(), fundId, input.accountId],
+    );
+  }
+
+  /** Deleting a fund releases its money back to free. */
+  async softDelete(fundId: string): Promise<void> {
+    const db = await getDatabase();
+    const now = nowIso();
+    await db.withTransactionAsync(async () => {
+      await db.runAsync(`UPDATE funds SET deletedAt = ?, updatedAt = ?, isDirty = 1 WHERE id = ? AND userId = ?`, [now, now, fundId, FIXED_USER_ID]);
+      await db.runAsync(`UPDATE fund_holdings SET deletedAt = ?, updatedAt = ?, isDirty = 1 WHERE fundId = ?`, [now, now, fundId]);
+    });
+  }
+}

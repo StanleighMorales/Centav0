@@ -1,7 +1,7 @@
 import React, { useRef } from 'react';
-import { View, Pressable, Animated } from 'react-native';
-import { Swipeable } from 'react-native-gesture-handler';
-import Reanimated, { FadeInDown } from 'react-native-reanimated';
+import { View, Pressable } from 'react-native';
+import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
+import Reanimated, { FadeInDown, interpolate, useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import { Feather } from '@expo/vector-icons';
 import { ListItem } from '../ui/ListItem';
 import { AppText } from '../ui/AppText';
@@ -23,31 +23,27 @@ type Props = {
 const ACTION_WIDTH = 76;
 const ACTIONS_WIDTH = ACTION_WIDTH * 2;
 
+// The actions slide in with the swipe; progress runs 0 (closed) to 1 (open).
+function SlideIn({ progress, style, children }: { progress: SharedValue<number>; style: object; children: React.ReactNode }) {
+  const slide = useAnimatedStyle(() => ({
+    transform: [{ translateX: interpolate(progress.value, [0, 1], [ACTIONS_WIDTH, 0]) }],
+  }));
+  return <Reanimated.View style={[style, slide]}>{children}</Reanimated.View>;
+}
+
 export function TransactionRow({ transaction, categoryName, subtitle, toAccountName, onEdit, onUndo, onOpenDetail }: Props) {
   const styles = useStyles();
   const { colors } = useTheme();
-  const swipeRef = useRef<Swipeable>(null);
+  const swipeRef = useRef<SwipeableMethods>(null);
   const close = () => swipeRef.current?.close();
 
   return (
     <Reanimated.View entering={FadeInDown.duration(theme.motion.standard.duration)}>
-    <Swipeable
+    <ReanimatedSwipeable
       ref={swipeRef}
       overshootRight={false}
       renderRightActions={(progress) => (
-        <Animated.View
-          style={[
-            styles.actions,
-            {
-              transform: [{
-                translateX: progress.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [ACTIONS_WIDTH, 0],
-                }),
-              }],
-            },
-          ]}
-        >
+        <SlideIn progress={progress} style={styles.actions}>
           <Pressable
             onPress={() => { close(); onEdit(transaction); }}
             accessibilityRole="button"
@@ -66,7 +62,7 @@ export function TransactionRow({ transaction, categoryName, subtitle, toAccountN
             <Feather name="rotate-ccw" size={18} color={colors.textPrimary} />
             <AppText variant="labelSm" color="textPrimary">Undo</AppText>
           </Pressable>
-        </Animated.View>
+        </SlideIn>
       )}
     >
       <ListItem
@@ -102,7 +98,7 @@ export function TransactionRow({ transaction, categoryName, subtitle, toAccountN
           </View>
         }
       />
-    </Swipeable>
+    </ReanimatedSwipeable>
     </Reanimated.View>
   );
 }

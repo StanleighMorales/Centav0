@@ -26,8 +26,8 @@ export default function TabLayout() {
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [ledgerAdd, setLedgerAdd] = useState(0);
   // A blur can't sit inside its own target, so each screen is one and the bar follows the active screen.
-  const blurTargets = useRef<Record<string, React.RefObject<View | null>>>({}).current;
-  const blurTarget = (route: string) => (blurTargets[route] ??= createRef<View>());
+  const blurTargets = useRef<Record<string, React.RefObject<React.ComponentRef<typeof View> | null>>>({}).current;
+  const blurTarget = (route: string) => (blurTargets[route] ??= createRef<React.ComponentRef<typeof View>>());
 
   // The debt screen opens its payment sheet from these params, so card charges load in one place.
   function pay(debtId: string, cmd: PayCmd) {
@@ -49,7 +49,8 @@ export default function TabLayout() {
         tabBar={(props) => (
           <FloatingTabBar
             state={props.state}
-            navigation={props.navigation}
+            emitter={props.emitter}
+            navigateToTab={props.navigateToTab}
             blurTarget={blurTarget(props.state.routes[props.state.index].name)}
             // On Ledger, + adds to the open section and the dial's Voice speaks a payment or transfer instead of an expense.
             onAdd={(mode) => {

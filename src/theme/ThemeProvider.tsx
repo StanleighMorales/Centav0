@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { StyleSheet, useColorScheme } from 'react-native';
+import { StyleSheet, useColorScheme, type ImageStyle, type TextStyle, type ViewStyle } from 'react-native';
 import { darkColors, lightColors, type Colors } from './colors';
 import { getSetting, setSetting } from '../repositories/settings';
 
@@ -52,7 +52,9 @@ export function useTheme() {
 
 // Themed replacement for a module-level StyleSheet.create: makeStyles((c) => ({ box: { backgroundColor: c.bgSurface } }))
 // returns a hook, `const styles = useStyles();` inside the component.
-export function makeStyles<T extends StyleSheet.NamedStyles<T>>(factory: (c: Colors) => T) {
+// `T & NamedStyles` gives the factory's object literal contextual typing, so 'row' stays 'row' (same trick as StyleSheet.create).
+type NamedStyles = { [key: string]: ViewStyle | TextStyle | ImageStyle };
+export function makeStyles<T extends NamedStyles>(factory: (c: Colors) => T & NamedStyles) {
   return function useStyles(): T {
     const { colors } = useTheme();
     return useMemo(() => StyleSheet.create(factory(colors)), [colors]);

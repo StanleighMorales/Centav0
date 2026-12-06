@@ -59,7 +59,8 @@
           "microphonePermission": "Allow Centav0 to use the microphone so you can add transactions by voice.",
           "speechRecognitionPermission": "Allow Centav0 to turn your voice into transactions."
         }
-      ]
+      ],
+      "expo-status-bar"
     ],
     "extra": {
       "router": {},

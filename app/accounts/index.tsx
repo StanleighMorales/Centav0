@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useRef } from 'react';
 import { View, ScrollView, Pressable, ActivityIndicator } from 'react-native';
-import { Swipeable } from 'react-native-gesture-handler';
+import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
@@ -29,11 +29,11 @@ type RowProps = {
 function AccountRow({ account, onEdit, onAddMoney, onDelete }: RowProps) {
   const styles = useStyles();
   const { colors } = useTheme();
-  const swipeRef = useRef<Swipeable>(null);
+  const swipeRef = useRef<SwipeableMethods>(null);
   const close = () => swipeRef.current?.close();
 
   return (
-    <Swipeable
+    <ReanimatedSwipeable
       ref={swipeRef}
       overshootRight={false}
       renderRightActions={() => (
@@ -96,7 +96,7 @@ function AccountRow({ account, onEdit, onAddMoney, onDelete }: RowProps) {
           {formatPHP(account.currentBalance)}
         </AppText>
       </Card>
-    </Swipeable>
+    </ReanimatedSwipeable>
   );
 }
 

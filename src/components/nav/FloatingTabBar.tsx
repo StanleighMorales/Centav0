@@ -4,6 +4,7 @@ import { Feather } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import Reanimated, { ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { BottomTabBarProps } from 'expo-router/build/layouts/Tabs';
 import { AppText } from '../ui/AppText';
 import { theme, makeStyles, useTheme } from '../../theme';
 
@@ -16,11 +17,12 @@ export const LedgerAddContext = createContext(0);
 type TabBarState = { index: number; routes: { key: string; name: string }[] };
 type Props = {
   state: TabBarState;
-  navigation: any;
+  emitter: BottomTabBarProps['emitter'];
+  navigateToTab: BottomTabBarProps['navigateToTab'];
   /** No mode = plain form; 'voice'/'camera' come from the hold-to-open fast dial. */
   onAdd: (mode?: 'voice' | 'camera') => void;
   /** The active screen; Android can only blur what's inside a BlurTargetView. */
-  blurTarget: React.RefObject<View | null>;
+  blurTarget: React.RefObject<React.ComponentRef<typeof View> | null>;
 };
 
 type Slot = { route: string; label: string; icon: React.ComponentProps<typeof Feather>['name'] };
@@ -45,7 +47,7 @@ const RIGHT: Slot[] = [
   { route: 'more', label: 'More', icon: 'grid' },
 ];
 
-export function FloatingTabBar({ state, navigation, onAdd, blurTarget }: Props) {
+export function FloatingTabBar({ state, emitter, navigateToTab, onAdd, blurTarget }: Props) {
   const insets = useSafeAreaInsets();
   const { colors, scheme } = useTheme();
   const styles = useStyles();
@@ -85,8 +87,8 @@ export function FloatingTabBar({ state, navigation, onAdd, blurTarget }: Props) 
     setDialOpen(false);
     const target = state.routes.find((r) => r.name === route);
     if (!target) return;
-    const event = navigation.emit({ type: 'tabPress', target: target.key, canPreventDefault: true });
-    if (activeName !== route && !event.defaultPrevented) navigation.navigate(route);
+    const event = emitter.emit({ type: 'tabPress', target: target.key, canPreventDefault: true });
+    if (activeName !== route && !event.defaultPrevented) navigateToTab(target.key);
   }
 
   function renderSlot(slot: Slot) {

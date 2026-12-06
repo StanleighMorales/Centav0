@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { View, FlatList, Pressable, ScrollView, ActivityIndicator } from 'react-native';
-import { Swipeable } from 'react-native-gesture-handler';
+import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
@@ -43,10 +43,10 @@ type DebtRowProps = {
 function DebtRow({ debt, paidTotal, available, credit, onPress, onEdit, onDelete }: DebtRowProps) {
   const styles = useStyles();
   const { colors } = useTheme();
-  const swipeRef = useRef<Swipeable>(null);
+  const swipeRef = useRef<SwipeableMethods>(null);
 
   return (
-    <Swipeable
+    <ReanimatedSwipeable
       ref={swipeRef}
       overshootRight={false}
       containerStyle={styles.card}
@@ -153,7 +153,7 @@ function DebtRow({ debt, paidTotal, available, credit, onPress, onEdit, onDelete
           <Feather name="chevron-right" size={16} color={colors.textMuted} />
         </View>
       </Pressable>
-    </Swipeable>
+    </ReanimatedSwipeable>
   );
 }
 

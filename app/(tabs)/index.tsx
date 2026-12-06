@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
-  View, ScrollView, Pressable, ActivityIndicator,
+  View, ScrollView, Pressable, ActivityIndicator, type ScrollViewInstance,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -110,7 +110,7 @@ export default function DashboardScreen() {
   const [newFundVisible, setNewFundVisible] = useState(false);
   const [deleteFund, setDeleteFund] = useState<Fund | null>(null);
   const [balanceTab, setBalanceTab] = useState<BalanceTab>('Savings');
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const fundsY = useRef(0);
   const heroH = useRef(0);
   const [allTxns, setAllTxns] = useState<Transaction[]>([]);

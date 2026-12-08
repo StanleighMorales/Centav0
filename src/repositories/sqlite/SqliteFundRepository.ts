@@ -98,6 +98,15 @@ export class SqliteFundRepository {
     );
   }
 
+  /** Takes money out of a fund's holding after it was paid out some other way (e.g. a debt payment). */
+  async release(fundId: string, accountId: string, rawAmount: number): Promise<void> {
+    const db = await getDatabase();
+    await db.runAsync(
+      `UPDATE fund_holdings SET amount = MAX(0, ROUND(amount - ?, 2)), updatedAt = ?, isDirty = 1 WHERE fundId = ? AND accountId = ?`,
+      [roundCentavos(rawAmount), nowIso(), fundId, accountId],
+    );
+  }
+
   /** Deleting a fund releases its money back to free. */
   async softDelete(fundId: string): Promise<void> {
     const db = await getDatabase();

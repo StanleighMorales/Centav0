@@ -46,7 +46,7 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/centav0-icon-v1.png",
+          "image": "./assets/centav0-logo.png",
           "imageWidth": 350,
           "resizeMode": "contain",
           "backgroundColor": "#111111"

@@ -397,8 +397,6 @@ export default function DashboardScreen() {
             ))
           )}
 
-          <QuickActions accounts={accounts} funds={funds} onRecorded={() => load(true)} />
-
           <View onLayout={(e) => { fundsY.current = e.nativeEvent.layout.y; }}>
             <SectionHeader
               title="Allocated Funds"
@@ -518,6 +516,8 @@ export default function DashboardScreen() {
         onClose={() => setAddAccountVisible(false)}
         onSuccess={load}
       />
+
+      <QuickActions accounts={accounts} funds={funds} onRecorded={() => load(true)} />
 
       <NewFundSheet
         visible={newFundVisible}

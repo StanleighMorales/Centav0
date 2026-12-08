@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { SheetScrollView as ScrollView } from '../ui/BottomSheet';
 import { BottomSheet } from '../ui/BottomSheet';
 import { AmountInput } from '../ui/AmountInput';
@@ -94,7 +94,23 @@ export function TransferSheet({ visible, onClose, onSuccess, prefill }: Props) {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <AmountInput label="Amount" value={amount} onChange={setAmount} error={errors.amount} />
+        <AmountInput
+          label="Amount"
+          value={amount}
+          onChange={setAmount}
+          error={errors.amount}
+          right={source && source.currentBalance > 0 ? (
+          <Pressable
+            onPress={() => setAmount(source.currentBalance)}
+            accessibilityRole="button"
+            accessibilityLabel={`Transfer all funds from ${source.name}`}
+            hitSlop={12}
+            style={styles.maxButton}
+          >
+            <AppText variant="labelLg" color="accentPrimary" style={styles.maxText}>Max</AppText>
+          </Pressable>
+        ) : null}
+        />
         <Select
           label="From Account"
           options={accounts.map((a) => ({ label: `${a.name} (${formatPHP(a.currentBalance)})`, value: a.id }))}
@@ -145,5 +161,7 @@ const useStyles = makeStyles((c) => ({
     padding: theme.spacing[4],
     gap: theme.spacing[2],
   },
-  bottomPad: { height: theme.spacing[5] },
+  maxButton: { marginLeft: theme.spacing[2] },
+  maxText: { textDecorationLine: 'underline' },
+  bottomPad:{ height: theme.spacing[5] },
 }));

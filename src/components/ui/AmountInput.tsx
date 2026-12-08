@@ -9,10 +9,12 @@ type Props = {
   onChange: (value: number) => void;
   error?: string;
   autoFocus?: boolean;
+  /** Shown at the end of the input row, e.g. a Max shortcut. */
+  right?: React.ReactNode;
 };
 
 // ponytail: keeps raw string for editing, converts to number on blur
-export function AmountInput({ label, value, onChange, error, autoFocus }: Props) {
+export function AmountInput({ label, value, onChange, error, autoFocus, right }: Props) {
   const styles = useStyles();
   const { colors } = useTheme();
   const [raw, setRaw] = useState(value > 0 ? String(value) : '');
@@ -53,6 +55,7 @@ export function AmountInput({ label, value, onChange, error, autoFocus }: Props)
           autoFocus={autoFocus}
           style={styles.input}
         />
+        {right}
       </View>
       {error ? (
         <AppText variant="bodySm" color="negative">

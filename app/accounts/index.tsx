@@ -1,5 +1,7 @@
 import React, { useState, useCallback, useRef } from 'react';
-import { View, ScrollView, Pressable, ActivityIndicator } from 'react-native';
+import { View, Pressable, ActivityIndicator } from 'react-native';
+// RNGH's ScrollView lets vertical scrolling win over the row swipe instead of the swipe cutting the scroll off.
+import { ScrollView } from 'react-native-gesture-handler';
 import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -36,6 +38,9 @@ function AccountRow({ account, onEdit, onAddMoney, onDelete }: RowProps) {
     <ReanimatedSwipeable
       ref={swipeRef}
       overshootRight={false}
+      // The accent card is see-through, so it needs a solid backdrop to hide the actions behind it.
+      containerStyle={styles.swipeContainer}
+      childrenContainerStyle={styles.swipeChildren}
       renderRightActions={() => (
         <View style={styles.actions}>
           <Pressable
@@ -309,6 +314,8 @@ const useStyles = makeStyles((c) => ({
     justifyContent: 'center',
   },
   balance: { marginTop: theme.spacing[2] },
+  swipeContainer: { borderRadius: theme.radius.lg, overflow: 'hidden' },
+  swipeChildren: { backgroundColor: c.bgPrimary, borderRadius: theme.radius.lg },
   actions: { flexDirection: 'row', alignItems: 'stretch' },
   action: {
     width: 76,

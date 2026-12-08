@@ -5,7 +5,7 @@ import {
   FlatList,
   Pressable,
   useWindowDimensions,
-  type ViewToken,
+  type ListViewToken as ViewToken,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';

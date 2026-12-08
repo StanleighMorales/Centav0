@@ -2,7 +2,7 @@
   "expo": {
     "name": "Centav0",
     "slug": "Centav0",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "scheme": "centav0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -19,7 +19,7 @@
     },
     "android": {
       "package": "com.stanleighmorales.centav0",
-      "versionCode": 3,
+      "versionCode": 4,
       "backgroundColor": "#111111",
       "adaptiveIcon": {
         "backgroundColor": "#111111",
@@ -46,7 +46,7 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/centav0-icon-v1.png",
+          "image": "./assets/centav0-logo.png",
           "imageWidth": 350,
           "resizeMode": "contain",
           "backgroundColor": "#111111"
@@ -59,7 +59,8 @@
           "microphonePermission": "Allow Centav0 to use the microphone so you can add transactions by voice.",
           "speechRecognitionPermission": "Allow Centav0 to turn your voice into transactions."
         }
-      ]
+      ],
+      "expo-status-bar"
     ],
     "extra": {
       "router": {},

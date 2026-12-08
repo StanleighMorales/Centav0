@@ -1,6 +1,6 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
-  View, ScrollView, Pressable, ActivityIndicator,
+  View, ScrollView, Pressable, ActivityIndicator, type ScrollViewInstance,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,16 +21,20 @@ import { ConfirmDialog } from '../../src/components/ui/ConfirmDialog';
 import { TransactionRow } from '../../src/components/transactions/TransactionRow';
 import { AccountCarousel } from '../../src/components/dashboard/AccountCarousel';
 import { NoticeCard } from '../../src/components/dashboard/NoticeCard';
-import { accountRepo, categoryRepo, transactionRepo, debtPaymentRepo, getSetting, setSetting } from '../../src/repositories';
+import { FundSheet } from '../../src/components/funds/FundSheet';
+import { NewFundSheet } from '../../src/components/funds/NewFundSheet';
+import { QuickActions } from '../../src/components/dashboard/QuickActions';
+import { accountRepo, categoryRepo, transactionRepo, debtPaymentRepo, fundRepo, getSetting, setSetting } from '../../src/repositories';
 import { inRange, periodRangeIso, type Period } from '../../src/utils/date';
 import { formatPHP, formatAmount, HIDDEN_AMOUNT } from '../../src/utils/currency';
 import { groupAccounts, isCredit, isSavings, isSpending, sumBalance } from '../../src/utils/accounts';
+import { allocatedIn, fundTotal } from '../../src/utils/funds';
 import { theme, makeStyles, useTheme } from '../../src/theme';
 import { TAB_BAR_SPACE } from '../../src/components/nav/FloatingTabBar';
 import { onDataChanged } from '../../src/utils/dataEvents';
 import { backupAgeLabel, backupIsStale, LAST_BACKUP_KEY } from '../../src/utils/backupRules';
 import { materializeRecurringTransactions } from '../../src/db/recurring';
-import type { Account, Transaction } from '../../src/domain/types';
+import type { Account, Fund, Transaction } from '../../src/domain/types';
 
 function parseOrder(raw: string | null): string[] {
   try {
@@ -76,6 +80,8 @@ const PERIOD_OPTIONS: { value: Period; label: string }[] = [
   { value: 'month', label: 'This Month' },
   { value: 'year', label: 'This Year' },
 ];
+const BALANCE_TABS = ['Savings', 'Credit', 'Allocated'] as const;
+type BalanceTab = typeof BALANCE_TABS[number];
 const periodLabel = (p: Period) => PERIOD_OPTIONS.find((o) => o.value === p)?.label ?? 'This Month';
 
 export default function DashboardScreen() {
@@ -96,6 +102,18 @@ export default function DashboardScreen() {
   const savingsAccounts = ordered.filter(isSavings);
   const totalCredit = sumBalance(creditAccounts);
   const totalSavings = sumBalance(savingsAccounts);
+  const [funds, setFunds] = useState<Fund[]>([]);
+  const allocatedByAccount = Object.fromEntries(accounts.map((a) => [a.id, allocatedIn(funds, a.id)]));
+  // Funds only hold money from spending accounts, so this all comes out of the total balance.
+  const totalAllocated = Math.round(funds.reduce((s, f) => s + fundTotal(f), 0) * 100) / 100;
+  const freeBalance = Math.round((totalBalance - totalAllocated) * 100) / 100;
+  const [openFund, setOpenFund] = useState<Fund | null>(null);
+  const [newFundVisible, setNewFundVisible] = useState(false);
+  const [deleteFund, setDeleteFund] = useState<Fund | null>(null);
+  const [balanceTab, setBalanceTab] = useState<BalanceTab>('Savings');
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const fundsY = useRef(0);
+  const heroH = useRef(0);
   const [allTxns, setAllTxns] = useState<Transaction[]>([]);
   const [recentFilter, setRecentFilter] = useState<'day' | 'week' | 'all'>('all');
   const [categoryMap, setCategoryMap] = useState<Record<string, string>>({});
@@ -120,14 +138,16 @@ export default function DashboardScreen() {
     });
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // quiet: refresh in place (no full-screen loader), so a quick button tap keeps the scroll position.
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     const stuck = await materializeRecurringTransactions();
     // ponytail: sequential to avoid expo-sqlite concurrent promise queue bug
     const accs = await accountRepo.list();
     const cats = await categoryRepo.list();
     const txns = await transactionRepo.list();
     const debtPayments = await debtPaymentRepo.list();
+    setFunds(await fundRepo.list());
     setAccounts(accs);
     setOrder(parseOrder(await getSetting(ORDER_KEY)));
     setTotalBalance(sumBalance(accs.filter(isSpending)));
@@ -200,6 +220,7 @@ export default function DashboardScreen() {
         </View>
       ) : (
         <ScrollView
+          ref={scrollRef}
           stickyHeaderIndices={[1]}
           scrollEventThrottle={16}
           onScroll={(e) => setScrolled(e.nativeEvent.contentOffset.y > 0)}
@@ -210,11 +231,11 @@ export default function DashboardScreen() {
 
           {/* Hero Balance Card */}
           {/* The sticky wrapper takes its child's style, so this View gives it none of the card's. */}
-          <View>
+          <View onLayout={(e) => { heroH.current = e.nativeEvent.layout.height; }}>
             <LinearGradient colors={[colors.heroFrom, colors.heroTo]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.heroCard}>
               <View style={styles.labelRow}>
                 <AppText variant="labelSm" color="textSecondary" style={styles.heroLabel}>
-                  TOTAL BALANCE
+                  BALANCE
                 </AppText>
                 <View style={styles.heroActions}>
                   {scrolled ? (
@@ -234,7 +255,7 @@ export default function DashboardScreen() {
                   ) : null}
                   <EyeToggle
                     hidden={hideTotal}
-                    label="total balance"
+                    label="balance"
                     onPress={() => toggleHidden(HIDE_TOTAL_KEY, !hideTotal, setHideTotal)}
                   />
                 </View>
@@ -244,11 +265,33 @@ export default function DashboardScreen() {
                   {'₱'}
                 </AppText>
                 <AppText variant="displayLg" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
-                  {hideTotal ? HIDDEN_AMOUNT : formatAmount(totalBalance)}
+                  {hideTotal ? HIDDEN_AMOUNT : formatAmount(freeBalance)}
                 </AppText>
               </View>
             </LinearGradient>
           </View>
+
+          {totalAllocated > 0 && (
+            <View style={styles.monthCard}>
+              <Pressable
+                onPress={() => scrollRef.current?.scrollTo({ y: fundsY.current - heroH.current - theme.spacing[4], animated: true })}
+                accessibilityRole="button"
+                accessibilityLabel={`Allocated ${hideTotal ? 'hidden' : formatPHP(totalAllocated)}. Go to allocated funds`}
+                style={styles.monthCol}
+              >
+                <View style={styles.periodHeader}>
+                  <AppText variant="labelSm" color="textMuted" style={styles.heroLabel}>ALLOCATED</AppText>
+                  <Feather name="chevron-right" size={12} color={colors.textMuted} />
+                </View>
+                <Amount value={totalAllocated} variant="amountMd" color="alloc" semanticColor={false} hidden={hideTotal} />
+              </Pressable>
+              <View style={styles.monthDivider} />
+              <View style={styles.monthCol}>
+                <AppText variant="labelSm" color="textMuted" style={styles.heroLabel}>TOTAL BALANCE</AppText>
+                <Amount value={totalBalance} variant="amountMd" semanticColor={false} hidden={hideTotal} />
+              </View>
+            </View>
+          )}
 
           {stuckBills.length > 0 && (
             <NoticeCard icon="alert-circle" title="Recurring didn't post" lines={stuckBills} onPress={() => router.push('/recurring')} />
@@ -258,49 +301,58 @@ export default function DashboardScreen() {
             <NoticeCard icon="upload" title="Time to back up" lines={[backupNotice]} onPress={() => router.push('/settings')} />
           )}
 
-          {savingsAccounts.length > 0 && (
-            <View style={styles.savingsCard}>
-              <View style={styles.labelRow}>
-                <AppText variant="labelSm" color="textMuted" style={styles.heroLabel}>
-                  TOTAL SAVINGS
-                </AppText>
-                <EyeToggle
-                  hidden={hideSavings}
-                  label="savings balance"
-                  onPress={() => toggleHidden(HIDE_SAVINGS_KEY, !hideSavings, setHideSavings)}
-                />
-              </View>
-              <Amount value={totalSavings} variant="amountLg" color="info" semanticColor={false} hidden={hideSavings} />
-              {savingsAccounts.map((a) => (
-                <View key={a.id} style={styles.creditRow}>
-                  <AppText variant="bodySm" color="textMuted">{a.name}</AppText>
-                  <Amount value={a.currentBalance} variant="amountSm" color="info" semanticColor={false} hidden={hideSavings} />
+          {(() => {
+            const tabs = BALANCE_TABS.filter((t) =>
+              t === 'Savings' ? savingsAccounts.length > 0 : t === 'Credit' ? creditAccounts.length > 0 : totalAllocated > 0);
+            if (tabs.length === 0) return null;
+            const tab = tabs.includes(balanceTab) ? balanceTab : tabs[0];
+            const panel = {
+              Savings: {
+                label: 'TOTAL SAVINGS', total: totalSavings, color: 'info' as const, hidden: hideSavings,
+                toggle: () => toggleHidden(HIDE_SAVINGS_KEY, !hideSavings, setHideSavings),
+                rows: savingsAccounts.map((a) => ({ id: a.id, name: a.name, amount: a.currentBalance })),
+              },
+              Credit: {
+                label: 'TOTAL CREDIT', total: totalCredit, color: 'accentPrimary' as const, hidden: hideCredit,
+                toggle: () => toggleHidden(HIDE_CREDIT_KEY, !hideCredit, setHideCredit),
+                rows: creditAccounts.map((a) => ({ id: a.id, name: a.name, amount: a.currentBalance })),
+              },
+              Allocated: {
+                label: 'TOTAL ALLOCATED', total: totalAllocated, color: 'alloc' as const, hidden: hideTotal,
+                toggle: () => toggleHidden(HIDE_TOTAL_KEY, !hideTotal, setHideTotal),
+                rows: funds.filter((f) => fundTotal(f) > 0).map((f) => ({ id: f.id, name: f.name, amount: fundTotal(f) })),
+              },
+            }[tab];
+            return (
+              <View style={styles.tabsCard}>
+                <View style={styles.tabs} accessibilityRole="tablist">
+                  {tabs.map((t) => (
+                    <Pressable
+                      key={t}
+                      onPress={() => setBalanceTab(t)}
+                      accessibilityRole="tab"
+                      accessibilityLabel={t}
+                      accessibilityState={{ selected: t === tab }}
+                      style={[styles.tab, t === tab && { borderBottomColor: colors[panel.color] }]}
+                    >
+                      <AppText variant="labelLg" color={t === tab ? 'textPrimary' : 'textMuted'}>{t}</AppText>
+                    </Pressable>
+                  ))}
                 </View>
-              ))}
-            </View>
-          )}
-
-          {creditAccounts.length > 0 && (
-            <View style={styles.creditCard}>
-              <View style={styles.labelRow}>
-                <AppText variant="labelSm" color="textMuted" style={styles.heroLabel}>
-                  TOTAL CREDIT
-                </AppText>
-                <EyeToggle
-                  hidden={hideCredit}
-                  label="credit balance"
-                  onPress={() => toggleHidden(HIDE_CREDIT_KEY, !hideCredit, setHideCredit)}
-                />
-              </View>
-              <Amount value={totalCredit} variant="amountLg" color="accentPrimary" semanticColor={false} hidden={hideCredit} />
-              {creditAccounts.map((a) => (
-                <View key={a.id} style={styles.creditRow}>
-                  <AppText variant="bodySm" color="textMuted">{a.name}</AppText>
-                  <Amount value={a.currentBalance} variant="amountSm" color="accentPrimary" semanticColor={false} hidden={hideCredit} />
+                <View style={styles.labelRow}>
+                  <AppText variant="labelSm" color="textMuted" style={styles.heroLabel}>{panel.label}</AppText>
+                  <EyeToggle hidden={panel.hidden} label={`${tab.toLowerCase()} balance`} onPress={panel.toggle} />
                 </View>
-              ))}
-            </View>
-          )}
+                <Amount value={panel.total} variant="amountLg" color={panel.color} semanticColor={false} hidden={panel.hidden} />
+                {panel.rows.map((r) => (
+                  <View key={r.id} style={styles.creditRow}>
+                    <AppText variant="bodySm" color="textMuted">{r.name}</AppText>
+                    <Amount value={r.amount} variant="amountSm" color={panel.color} semanticColor={false} hidden={panel.hidden} />
+                  </View>
+                ))}
+              </View>
+            );
+          })()}
 
           <SectionHeader
             title="Accounts"
@@ -339,9 +391,56 @@ export default function DashboardScreen() {
                   accounts={group.accounts}
                   onPress={() => router.push('/accounts')}
                   onReorder={handleReorder}
+                  allocated={allocatedByAccount}
                 />
               </View>
             ))
+          )}
+
+          <View onLayout={(e) => { fundsY.current = e.nativeEvent.layout.y; }}>
+            <SectionHeader
+              title="Allocated Funds"
+              action={
+                <Pressable
+                  onPress={() => setNewFundVisible(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="New fund"
+                  hitSlop={theme.spacing[3]}
+                  style={styles.addFundBtn}
+                >
+                  <Feather name="plus" size={14} color={colors.alloc} />
+                </Pressable>
+              }
+            />
+          </View>
+          {funds.length === 0 ? (
+            <AppText variant="bodySm" color="textMuted">
+              No funds yet. Tap + to set money aside for coffee, a loan, rent...
+            </AppText>
+          ) : (
+            <View style={styles.fundsCard}>
+              {funds.map((f, i) => (
+                <Pressable
+                  key={f.id}
+                  onPress={() => setOpenFund(f)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${f.name}, ${formatPHP(fundTotal(f))}`}
+                  style={[styles.fundRow, i > 0 && styles.fundRowBorder]}
+                >
+                  <View style={styles.fundIcon}>
+                    <Feather name={f.icon as React.ComponentProps<typeof Feather>['name']} size={16} color={colors.alloc} />
+                  </View>
+                  <View style={styles.fundText}>
+                    <AppText variant="body" numberOfLines={1}>{f.name}</AppText>
+                    <AppText variant="bodySm" color="textMuted" numberOfLines={1}>
+                      {f.holdings.map((h) => accountMap[h.accountId]).join(', ') || 'Empty'}
+                    </AppText>
+                  </View>
+                  <Amount value={fundTotal(f)} color={fundTotal(f) > 0 ? 'alloc' : 'textMuted'} semanticColor={false} hidden={hideTotal} />
+                  <Feather name="chevron-right" size={16} color={colors.textMuted} />
+                </Pressable>
+              ))}
+            </View>
           )}
 
           <Pressable
@@ -416,6 +515,41 @@ export default function DashboardScreen() {
         visible={addAccountVisible}
         onClose={() => setAddAccountVisible(false)}
         onSuccess={load}
+      />
+
+      <QuickActions accounts={accounts} funds={funds} onRecorded={() => load(true)} />
+
+      <NewFundSheet
+        visible={newFundVisible}
+        onClose={() => setNewFundVisible(false)}
+        // Open the fund (new, or the existing one with that name) so money can go straight into it.
+        onSuccess={async (fundId) => {
+          await load();
+          setOpenFund((await fundRepo.list()).find((f) => f.id === fundId) ?? null);
+        }}
+      />
+
+      <FundSheet
+        fund={openFund}
+        funds={funds}
+        accounts={accounts}
+        onClose={() => setOpenFund(null)}
+        onSuccess={load}
+        onDelete={(f) => { setOpenFund(null); setDeleteFund(f); }}
+      />
+
+      <ConfirmDialog
+        visible={deleteFund !== null}
+        title="Delete Fund"
+        message={`Delete ${deleteFund?.name ?? 'this fund'}? Its ${formatPHP(deleteFund ? fundTotal(deleteFund) : 0)} goes back to your Balance. No money moves.`}
+        confirmLabel="Delete"
+        destructive
+        onConfirm={async () => {
+          if (deleteFund) await fundRepo.softDelete(deleteFund.id);
+          setDeleteFund(null);
+          load();
+        }}
+        onCancel={() => setDeleteFund(null)}
       />
 
       <TransferSheet
@@ -520,6 +654,65 @@ const useStyles = makeStyles((c) => ({
     justifyContent: 'space-between',
     marginBottom: theme.spacing[3],
   },
+  tabsCard: {
+    backgroundColor: c.bgSurface,
+    borderRadius: theme.radius.lg,
+    padding: theme.spacing[5],
+    paddingTop: 0,
+    gap: theme.spacing[2],
+    borderWidth: 1,
+    borderColor: c.borderDefault,
+    ...theme.shadows.sm,
+  },
+  tabs: {
+    flexDirection: 'row',
+    marginHorizontal: -theme.spacing[5],
+    marginBottom: theme.spacing[3],
+    borderBottomWidth: 1,
+    borderBottomColor: c.borderDefault,
+  },
+  tab: {
+    flex: 1,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+    marginBottom: -1,
+  },
+  addFundBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: theme.radius.full,
+    borderWidth: 1,
+    borderColor: c.allocBorder,
+    backgroundColor: c.allocSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fundsCard: {
+    backgroundColor: c.bgSurface,
+    borderRadius: theme.radius.lg,
+    paddingHorizontal: theme.spacing[4],
+    ...theme.shadows.sm,
+  },
+  fundRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing[3],
+    minHeight: 64,
+    paddingVertical: theme.spacing[3],
+  },
+  fundRowBorder: { borderTopWidth: 1, borderTopColor: c.borderDefault },
+  fundIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: theme.radius.md,
+    backgroundColor: c.allocSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fundText: { flex: 1, minWidth: 0 },
   creditCard: {
     backgroundColor: c.bgSurface,
     borderRadius: theme.radius.lg,

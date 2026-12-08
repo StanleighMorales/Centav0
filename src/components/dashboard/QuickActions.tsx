@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Pressable, Alert, Modal, AccessibilityInfo, StyleSheet } from 'react-native';
+import { View, ScrollView, Pressable, Alert, Modal, AccessibilityInfo, StyleSheet, useWindowDimensions } from 'react-native';
 import Reanimated, { FadeIn, FadeOut, ZoomIn, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
@@ -49,6 +49,7 @@ export function QuickActions({ accounts, funds, onRecorded }: Props) {
   const styles = useStyles();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const { height: screenHeight } = useWindowDimensions();
   const [actions, setActions] = useState<QuickAction[]>([]);
   // `open` drives the enter/exit animations; the Modal stays up until the exit animation is done.
   const [open, setOpen] = useState(false);
@@ -63,6 +64,7 @@ export function QuickActions({ accounts, funds, onRecorded }: Props) {
   }, []);
 
   const bottom = TAB_BAR_SPACE - theme.spacing[3] + insets.bottom;
+  const panelBottom = bottom + LAUNCHER + theme.spacing[3];
 
   function show() {
     setModalUp(true);
@@ -132,12 +134,13 @@ export function QuickActions({ accounts, funds, onRecorded }: Props) {
         ) : null}
 
         {open ? (
-          <Reanimated.View entering={panelIn} exiting={panelOut} style={[styles.panel, { bottom: bottom + LAUNCHER + theme.spacing[3] }]}>
+          <Reanimated.View entering={panelIn} exiting={panelOut} style={[styles.panel, { bottom: panelBottom, maxHeight: screenHeight - panelBottom - insets.top - theme.spacing[5] }]}>
             <View style={styles.panelHeader}>
               <AppText variant="labelSm" color="textMuted">QUICK EXPENSES</AppText>
               <AppText variant="labelSm" color="textMuted">Hold to edit</AppText>
             </View>
-            <View style={styles.grid}>
+            {/* Grows with the buttons up to the top of the screen, then scrolls. */}
+            <ScrollView style={styles.gridScroll} contentContainerStyle={styles.grid} showsVerticalScrollIndicator={false}>
               {actions.map((a, i) => (
                 <Reanimated.View key={a.id} entering={ZoomIn.delay(60 + i * 35).springify().damping(15)} style={styles.cell}>
                   <Pressable
@@ -168,7 +171,7 @@ export function QuickActions({ accounts, funds, onRecorded }: Props) {
                   <AppText variant="labelSm" color="textSecondary">New</AppText>
                 </Pressable>
               </Reanimated.View>
-            </View>
+            </ScrollView>
             {actions.length === 0 ? (
               <AppText variant="bodySm" color="textMuted">Add a button for spends you repeat, like coffee or a fare.</AppText>
             ) : null}
@@ -237,7 +240,8 @@ const useStyles = makeStyles((c) => ({
     ...theme.shadows.lg,
   },
   panelHeader: { flexDirection: 'row', justifyContent: 'space-between' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -theme.spacing[1] },
+  gridScroll: { flexGrow: 0, marginHorizontal: -theme.spacing[1] },
+  grid: { flexDirection: 'row', flexWrap: 'wrap' },
   cell: { width: '33.333%', padding: theme.spacing[1] },
   tile: {
     aspectRatio: 1,

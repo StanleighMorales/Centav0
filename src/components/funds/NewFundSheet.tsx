@@ -12,7 +12,8 @@ export const FUND_ICONS = [
   'coffee', 'dollar-sign', 'home', 'zap', 'shopping-bag', 'gift', 'heart', 'book', 'truck', 'smartphone',
 ] as const;
 
-type Props = { visible: boolean; onClose: () => void; onSuccess: () => void };
+/** onSuccess gets the fund's id: a new one, or the existing fund with the same name. */
+type Props = { visible: boolean; onClose: () => void; onSuccess: (fundId: string) => void };
 
 export function NewFundSheet({ visible, onClose, onSuccess }: Props) {
   const styles = useStyles();
@@ -30,8 +31,8 @@ export function NewFundSheet({ visible, onClose, onSuccess }: Props) {
     if (!name.trim()) { setError('Give the fund a name'); return; }
     setSaving(true);
     try {
-      await fundRepo.create(name.trim(), icon);
-      onSuccess();
+      const fundId = await fundRepo.create(name.trim(), icon);
+      onSuccess(fundId);
       onClose();
     } finally {
       setSaving(false);

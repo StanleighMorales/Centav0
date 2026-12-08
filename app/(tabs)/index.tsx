@@ -515,7 +515,15 @@ export default function DashboardScreen() {
         onSuccess={load}
       />
 
-      <NewFundSheet visible={newFundVisible} onClose={() => setNewFundVisible(false)} onSuccess={load} />
+      <NewFundSheet
+        visible={newFundVisible}
+        onClose={() => setNewFundVisible(false)}
+        // Open the fund (new, or the existing one with that name) so money can go straight into it.
+        onSuccess={async (fundId) => {
+          await load();
+          setOpenFund((await fundRepo.list()).find((f) => f.id === fundId) ?? null);
+        }}
+      />
 
       <FundSheet
         fund={openFund}

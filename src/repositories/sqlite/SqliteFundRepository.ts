@@ -34,14 +34,22 @@ export class SqliteFundRepository {
     }));
   }
 
-  async create(name: string, icon: string): Promise<void> {
+  /** Returns the new fund's id, or an existing fund's id when one already has this name (any letter case). */
+  async create(name: string, icon: string): Promise<string> {
     const db = await getDatabase();
+    const existing = await db.getFirstAsync<{ id: string }>(
+      `SELECT id FROM funds WHERE userId = ? AND deletedAt IS NULL AND LOWER(TRIM(name)) = LOWER(TRIM(?))`,
+      [FIXED_USER_ID, name],
+    );
+    if (existing) return existing.id;
+    const id = newId();
     const now = nowIso();
     await db.runAsync(
       `INSERT INTO funds (id, userId, name, icon, createdAt, updatedAt, deletedAt, isDirty, syncedAt)
        VALUES (?, ?, ?, ?, ?, ?, NULL, 1, NULL)`,
-      [newId(), FIXED_USER_ID, name, icon, now, now],
+      [id, FIXED_USER_ID, name, icon, now, now],
     );
+    return id;
   }
 
   /** Sets aside part of an account's free money. The account balance doesn't change. */

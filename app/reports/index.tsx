@@ -1,348 +1,246 @@
 import React, { useState, useCallback } from 'react';
 import { View, ScrollView, Pressable } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { AppText } from '../../src/components/ui/AppText';
-import { DatePicker } from '../../src/components/ui/DatePicker';
-import { transactionRepo, categoryRepo, debtPaymentRepo } from '../../src/repositories';
+import { Segmented } from '../../src/components/ui/Segmented';
+import { transactionRepo, debtPaymentRepo } from '../../src/repositories';
 import { formatPHP } from '../../src/utils/currency';
-import { endOfDayManilaIso, periodRangeIso, startOfDayManilaIso, type Period } from '../../src/utils/date';
+import { calendarMonthRangeIso } from '../../src/utils/date';
+import { monthlyTotals, percentChange, reportEntries, type ReportEntry, type ReportKind } from '../../src/utils/monthlyReport';
 import { theme, makeStyles, useTheme } from '../../src/theme';
-import type { Category } from '../../src/domain/types';
 
-type CategoryRow = { categoryId: string; name: string; total: number; percent: number };
-type ReportPeriod = Period | 'custom';
+const KINDS = ['Expenses', 'Income'] as const;
+type KindLabel = (typeof KINDS)[number];
+const toKind = (label: KindLabel): ReportKind => (label === 'Expenses' ? 'Expense' : 'Income');
 
-const periods: { key: ReportPeriod; label: string }[] = [
-  { key: 'day', label: 'Day' },
-  { key: 'week', label: 'Week' },
-  { key: 'month', label: 'Month' },
-  { key: 'year', label: 'Year' },
-  { key: 'custom', label: 'Custom' },
-];
+const MONTH_NAMES = Array.from({ length: 12 }, (_, m) =>
+  new Date(Date.UTC(2026, m, 15)).toLocaleDateString('en-PH', { month: 'long', timeZone: 'UTC' }),
+);
+const CHART_HEIGHT = 120;
 
-function dateLabel(date: Date, options: Intl.DateTimeFormatOptions): string {
-  return date.toLocaleDateString('en-PH', { ...options, timeZone: 'Asia/Manila' });
-}
-
-function customRange(startIso: string, endIso: string): { from: string; to: string } {
-  const start = new Date(startIso);
-  const end = new Date(endIso);
-  const [fromDate, toDate] = start <= end ? [start, end] : [end, start];
-  return { from: startOfDayManilaIso(fromDate), to: endOfDayManilaIso(toDate) };
-}
-
-function customLabel(startIso: string, endIso: string): string {
-  const { from, to } = customRange(startIso, endIso);
-  return `${dateLabel(new Date(from), { month: 'short', day: 'numeric' })} - ${dateLabel(new Date(to), {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  })}`;
-}
-
-function periodLabel(period: ReportPeriod, date: Date, customStart: string, customEnd: string): string {
-  if (period === 'custom') {
-    return customLabel(customStart, customEnd);
-  }
-  if (period === 'day') {
-    return dateLabel(date, { month: 'short', day: 'numeric', year: 'numeric' });
-  }
-  if (period === 'week') {
-    const { from, to } = periodRangeIso(period, date);
-    return `${dateLabel(new Date(from), { month: 'short', day: 'numeric' })} - ${dateLabel(new Date(to), {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    })}`;
-  }
-  if (period === 'year') {
-    return dateLabel(date, { year: 'numeric' });
-  }
-  return date.toLocaleDateString('en-PH', { month: 'long', year: 'numeric', timeZone: 'Asia/Manila' });
+function manilaNow() {
+  const t = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  return { y: t.getUTCFullYear(), m: t.getUTCMonth(), d: t.getUTCDate() };
 }
 
 export default function ReportsScreen() {
   const styles = useStyles();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const [period, setPeriod] = useState<ReportPeriod>('month');
-  const [periodOffset, setPeriodOffset] = useState(0);
-  const [customStart, setCustomStart] = useState(startOfDayManilaIso());
-  const [customEnd, setCustomEnd] = useState(endOfDayManilaIso());
-  const [income, setIncome] = useState(0);
-  const [expense, setExpense] = useState(0);
-  const [breakdown, setBreakdown] = useState<CategoryRow[]>([]);
-
-  const referenceDate = useCallback(() => {
-    const d = new Date();
-    if (period === 'day') d.setDate(d.getDate() + periodOffset);
-    if (period === 'week') d.setDate(d.getDate() + periodOffset * 7);
-    if (period === 'month') d.setMonth(d.getMonth() + periodOffset);
-    if (period === 'year') d.setFullYear(d.getFullYear() + periodOffset);
-    return d;
-  }, [period, periodOffset]);
+  const router = useRouter();
+  const now = manilaNow();
+  const [year, setYear] = useState(now.y);
+  const [kindLabel, setKindLabel] = useState<KindLabel>('Expenses');
+  const [entries, setEntries] = useState<ReportEntry[]>([]);
 
   const load = useCallback(async () => {
-    const { from, to } = period === 'custom'
-      ? customRange(customStart, customEnd)
-      : periodRangeIso(period, referenceDate());
-    const transactions = await transactionRepo.list({ from, to });
-    const debtPayments = await debtPaymentRepo.list({ from, to });
-    const categories = await categoryRepo.list();
-    const catMap = new Map<string, Category>(categories.map((c) => [c.id, c]));
-
-    let inc = 0, exp = 0;
-    const catTotals = new Map<string, number>();
-    for (const tx of transactions) {
-      if (tx.type === 'Transfer') continue;
-      if (tx.type === 'Income') { inc += tx.amount; }
-      else {
-        exp += tx.amount;
-        const catId = tx.categoryId ?? 'uncategorized';
-        catTotals.set(catId, (catTotals.get(catId) ?? 0) + tx.amount);
-      }
-    }
-    // Payments from before tracking are history, not spending in this period.
-    const debtPaymentTotal = debtPayments.filter((p) => p.accountId !== null).reduce((sum, p) => sum + p.amount, 0);
-    exp += debtPaymentTotal;
-    setIncome(inc);
-    setExpense(exp);
-
-    const rows: CategoryRow[] = [];
-    catTotals.forEach((total, catId) => {
-      rows.push({
-        categoryId: catId,
-        name: catMap.get(catId)?.name ?? 'Uncategorized',
-        total,
-        percent: exp > 0 ? (total / exp) * 100 : 0,
-      });
-    });
-    if (debtPaymentTotal > 0) {
-      rows.push({
-        categoryId: 'debt-payments',
-        name: 'Debt Payments',
-        total: debtPaymentTotal,
-        percent: exp > 0 ? (debtPaymentTotal / exp) * 100 : 0,
-      });
-    }
-    rows.sort((a, b) => b.total - a.total);
-    setBreakdown(rows);
-  }, [customEnd, customStart, period, referenceDate]);
+    const range = { from: calendarMonthRangeIso(year, 0).from, to: calendarMonthRangeIso(year, 11).to };
+    const [transactions, debtPayments] = await Promise.all([transactionRepo.list(range), debtPaymentRepo.list(range)]);
+    setEntries(reportEntries(transactions, debtPayments));
+  }, [year]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const net = income - expense;
-  const refDate = referenceDate();
-  const canPage = period !== 'custom';
+  const kind = toKind(kindLabel);
+  const isExpense = kind === 'Expense';
+  const amountColor = isExpense ? 'negative' : 'positive';
+  const isCurrentYear = year === now.y;
+  // Up to date: the current year stops at this month.
+  const months = monthlyTotals(entries, kind, year).slice(0, isCurrentYear ? now.m + 1 : 12);
+  const total = months.reduce((s, m) => s + m.total, 0);
+  const net = monthlyTotals(entries, 'Income', year).reduce((s, m) => s + m.total, 0)
+    - monthlyTotals(entries, 'Expense', year).reduce((s, m) => s + m.total, 0);
+  // The running month would drag the average and the low down, so only finished months count.
+  const finished = isCurrentYear ? months.slice(0, -1) : months;
+  const average = finished.length ? finished.reduce((s, m) => s + m.total, 0) / finished.length : 0;
+  const highest = finished.length ? finished.reduce((a, b) => (b.total > a.total ? b : a)) : null;
+  const lowest = finished.length ? finished.reduce((a, b) => (b.total < a.total ? b : a)) : null;
+  const max = Math.max(0, ...months.map((m) => m.total));
+  const daysInThisMonth = new Date(Date.UTC(now.y, now.m + 1, 0)).getUTCDate();
+
+  const openMonth = (month: number) =>
+    router.push({ pathname: '/reports/[month]', params: { month: `${year}-${String(month + 1).padStart(2, '0')}`, kind } });
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
       <AppText variant="h2" style={styles.title}>Reports</AppText>
 
-      <View style={styles.periodNav}>
-        <Pressable
-          onPress={() => setPeriodOffset((o) => o - 1)}
-          disabled={!canPage}
-          accessibilityRole="button"
-          accessibilityLabel={`Previous ${period}`}
-          hitSlop={12}
-          style={{ opacity: canPage ? 1 : 0 }}
-        >
+      <View style={styles.yearNav}>
+        <Pressable onPress={() => setYear((y) => y - 1)} accessibilityRole="button" accessibilityLabel={`Show ${year - 1}`} style={styles.iconBtn}>
           <Feather name="chevron-left" size={22} color={colors.textSecondary} />
         </Pressable>
-        <View style={styles.periodTitle}>
-          <AppText variant="h4" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={styles.periodTitleText}>
-            {periodLabel(period, refDate, customStart, customEnd)}
+        <View style={styles.yearTitle}>
+          <AppText variant="h4">{year}</AppText>
+          <AppText variant="label" color="textSecondary">
+            {isCurrentYear ? `January – ${MONTH_NAMES[now.m]} ${now.d}` : 'January – December'}
           </AppText>
         </View>
         <Pressable
-          onPress={() => setPeriodOffset((o) => Math.min(0, o + 1))}
-          disabled={!canPage}
+          onPress={() => setYear((y) => y + 1)}
+          disabled={isCurrentYear}
           accessibilityRole="button"
-          accessibilityLabel={`Next ${period}`}
-          hitSlop={12}
-          style={{ opacity: canPage ? (periodOffset >= 0 ? 0.3 : 1) : 0 }}
+          accessibilityLabel={`Show ${year + 1}`}
+          accessibilityState={{ disabled: isCurrentYear }}
+          style={[styles.iconBtn, isCurrentYear && styles.disabled]}
         >
           <Feather name="chevron-right" size={22} color={colors.textSecondary} />
         </Pressable>
       </View>
 
-      <View style={styles.periodTabs}>
-        {periods.map((item) => {
-          const selected = item.key === period;
-          return (
-            <Pressable
-              key={item.key}
-              onPress={() => {
-                setPeriod(item.key);
-                setPeriodOffset(0);
-              }}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-              style={[styles.periodTab, selected && styles.periodTabSelected]}
-            >
-              <AppText
-                variant="labelSm"
-                color={selected ? 'bgPrimary' : 'textSecondary'}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.75}
-                style={styles.periodTabText}
-              >
-                {item.label}
-              </AppText>
-            </Pressable>
-          );
-        })}
-      </View>
+      <Segmented options={KINDS} value={kindLabel} onChange={setKindLabel} />
 
-      {period === 'custom' && (
-        <View style={styles.customDates}>
-          <DatePicker label="From" value={customStart} onChange={setCustomStart} />
-          <DatePicker label="To" value={customEnd} onChange={setCustomEnd} />
-        </View>
-      )}
-
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={[styles.scroll, { paddingBottom: 32 + insets.bottom }]}
-      >
-        <View style={styles.summaryCard}>
-          <View style={styles.summaryRow}>
-            <AppText variant="labelSm" color="textMuted" style={styles.summaryLabel}>INCOME</AppText>
-            <AppText variant="amountMd" color="positive" numberOfLines={1} ellipsizeMode="tail" style={styles.summaryValue}>
-              {formatPHP(income)}
-            </AppText>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scroll, { paddingBottom: 32 + insets.bottom }]}>
+        <View style={styles.card}>
+          <AppText variant="labelSm" color="textMuted">
+            {isExpense ? 'TOTAL EXPENSES' : 'TOTAL INCOME'} · {year}{isCurrentYear ? ' TO DATE' : ''}
+          </AppText>
+          <AppText variant="amountLg" color={amountColor} numberOfLines={1} adjustsFontSizeToFit>{formatPHP(total)}</AppText>
+          <View style={styles.divider} />
+          <View style={styles.statsRow}>
+            <Stat label="Monthly avg" value={formatPHP(average)} />
+            <Stat label={highest ? `Highest · ${MONTH_NAMES[highest.month].slice(0, 3)}` : 'Highest'} value={highest ? formatPHP(highest.total) : '—'} />
+            <Stat label={lowest ? `Lowest · ${MONTH_NAMES[lowest.month].slice(0, 3)}` : 'Lowest'} value={lowest ? formatPHP(lowest.total) : '—'} />
           </View>
-          <View style={styles.summaryDivider} />
-          <View style={styles.summaryRow}>
-            <AppText variant="labelSm" color="textMuted" style={styles.summaryLabel}>EXPENSE</AppText>
-            <AppText variant="amountMd" color="negative" numberOfLines={1} ellipsizeMode="tail" style={styles.summaryValue}>
-              {formatPHP(expense)}
-            </AppText>
-          </View>
-          <View style={styles.summaryDivider} />
-          <View style={styles.summaryRow}>
-            <AppText variant="labelSm" color="textMuted" style={styles.summaryLabel}>NET</AppText>
-            <AppText
-              variant="amountMd"
-              color={net >= 0 ? 'positive' : 'negative'}
-              numberOfLines={1}
-              ellipsizeMode="tail"
-              style={styles.summaryValue}
-            >
-              {formatPHP(net)}
-            </AppText>
-          </View>
+          <AppText variant="label" color="textSecondary">
+            Net {year}{isCurrentYear ? ' so far' : ''}{'  '}
+            <AppText variant="amountXs" color={net >= 0 ? 'positive' : 'negative'}>{net >= 0 ? '+' : ''}{formatPHP(net)}</AppText>
+          </AppText>
         </View>
 
-        {breakdown.length > 0 && (
-          <View style={styles.section}>
-            <AppText variant="labelSm" color="textMuted" style={styles.sectionLabel}>EXPENSES BY CATEGORY</AppText>
-            {breakdown.map((row) => (
-              <View key={row.categoryId} style={styles.catRow}>
-                <View style={styles.catHeader}>
-                  <AppText variant="bodySm">{row.name}</AppText>
-                  <View style={styles.catAmounts}>
-                    <AppText variant="amountXs" color="textSecondary">
-                      {Math.round(row.percent)}%
-                    </AppText>
-                    <AppText variant="amountSm" color="negative">{formatPHP(row.total)}</AppText>
-                  </View>
-                </View>
-                <View style={styles.barTrack}>
-                  <View style={[styles.barFill, { width: `${row.percent}%` as any }]} />
-                </View>
-              </View>
+        <View style={styles.card}>
+          <View style={styles.sectionRow}>
+            <AppText variant="labelSm" color="textMuted">BY MONTH</AppText>
+            <AppText variant="labelSm" color="textMuted">Tap a bar for details</AppText>
+          </View>
+          <View style={styles.chart}>
+            {months.map((m) => {
+              const running = isCurrentYear && m.month === now.m;
+              return (
+                <Pressable
+                  key={m.month}
+                  onPress={() => openMonth(m.month)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${MONTH_NAMES[m.month]}, ${formatPHP(m.total)}`}
+                  style={styles.barSlot}
+                >
+                  <View
+                    style={[
+                      styles.bar,
+                      {
+                        height: max > 0 ? Math.max(theme.spacing[2], (m.total / max) * CHART_HEIGHT) : theme.spacing[2],
+                        backgroundColor: running ? colors.borderStrong : colors[amountColor],
+                      },
+                    ]}
+                  />
+                </Pressable>
+              );
+            })}
+          </View>
+          <View style={styles.chartLabels}>
+            {months.map((m) => (
+              <AppText key={m.month} variant="labelSm" color="textMuted" style={styles.chartLabel}>{MONTH_NAMES[m.month][0]}</AppText>
             ))}
           </View>
-        )}
+        </View>
 
-        {breakdown.length === 0 && (
-          <View style={styles.empty}>
-            <Feather name="bar-chart-2" size={40} color={colors.textMuted} />
-            <AppText variant="bodySm" color="textMuted" style={styles.emptyText}>
-              No transactions this {period === 'custom' ? 'range' : period}
-            </AppText>
-          </View>
-        )}
+        <View style={styles.sectionRow}>
+          <AppText variant="labelSm" color="textMuted">MONTHS</AppText>
+          <AppText variant="labelSm" color="textMuted">vs previous month</AppText>
+        </View>
+        <View style={styles.list}>
+          {months.map((m, i) => {
+            const running = isCurrentYear && m.month === now.m;
+            const change = i > 0 ? percentChange(m.total, months[i - 1].total) : null;
+            // Spending more is bad, earning more is good.
+            const good = change !== null && (change < 0) === isExpense;
+            const noun = isExpense ? 'transaction' : 'entry';
+            const plural = isExpense ? 'transactions' : 'entries';
+            return (
+              <Pressable
+                key={m.month}
+                onPress={() => openMonth(m.month)}
+                accessibilityRole="button"
+                accessibilityLabel={`${MONTH_NAMES[m.month]} ${isExpense ? 'expenses' : 'income'}, ${formatPHP(m.total)}`}
+                style={({ pressed }) => [styles.row, i > 0 && styles.rowBorder, pressed && styles.pressed]}
+              >
+                <View style={styles.flex}>
+                  <AppText variant="body">{MONTH_NAMES[m.month]}</AppText>
+                  <AppText variant="label" color="textMuted">{m.count} {m.count === 1 ? noun : plural}</AppText>
+                </View>
+                <View style={styles.rowAmounts}>
+                  <AppText variant="amountSm" color={amountColor}>{formatPHP(m.total)}</AppText>
+                  <AppText variant="amountXs" color={running || change === null ? 'textMuted' : good ? 'positive' : 'negative'}>
+                    {running
+                      ? `so far · ${now.d} of ${daysInThisMonth} days`
+                      : change === null
+                        ? '—'
+                        : `${change > 0 ? '▲' : change < 0 ? '▼' : '–'} ${Math.abs(change).toFixed(1)}%`}
+                  </AppText>
+                </View>
+                <Feather name="chevron-right" size={16} color={colors.textMuted} />
+              </Pressable>
+            );
+          })}
+        </View>
       </ScrollView>
     </View>
   );
 }
 
+function Stat({ label, value }: { label: string; value: string }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.stat}>
+      <AppText variant="labelSm" color="textMuted" numberOfLines={1}>{label}</AppText>
+      <AppText variant="amountXs" numberOfLines={1} adjustsFontSizeToFit>{value}</AppText>
+    </View>
+  );
+}
+
 const useStyles = makeStyles((c) => ({
-  container: {
-    flex: 1,
-    backgroundColor: c.bgPrimary,
-    paddingHorizontal: theme.spacing[5],
-  },
-  title: { marginTop: theme.spacing[7], marginBottom: theme.spacing[5] },
-  periodNav: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: theme.spacing[3],
-  },
-  periodTitle: { flex: 1, alignItems: 'center', paddingHorizontal: theme.spacing[3] },
-  periodTitleText: { width: '100%', textAlign: 'center' },
-  periodTabs: {
-    flexDirection: 'row',
-    backgroundColor: c.bgSurface,
-    borderRadius: theme.radius.md,
-    padding: 3,
-    marginBottom: theme.spacing[5],
-  },
-  periodTab: {
-    flex: 1,
-    minHeight: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: theme.radius.sm,
-  },
-  periodTabText: { width: '100%', textAlign: 'center' },
-  periodTabSelected: {
-    backgroundColor: c.accentPrimary,
-  },
-  customDates: {
-    gap: theme.spacing[3],
-    marginBottom: theme.spacing[5],
-  },
-  scroll: { gap: theme.spacing[5] },
-  summaryCard: {
+  container: { flex: 1, backgroundColor: c.bgPrimary, paddingHorizontal: theme.spacing[5], gap: theme.spacing[4] },
+  title: { marginTop: theme.spacing[7] },
+  yearNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  yearTitle: { alignItems: 'center' },
+  iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  disabled: { opacity: 0.3 },
+  scroll: { gap: theme.spacing[5], paddingTop: theme.spacing[2] },
+  card: {
     backgroundColor: c.bgSurface,
     borderRadius: theme.radius.lg,
     padding: theme.spacing[5],
-    gap: theme.spacing[3],
+    gap: theme.spacing[4],
     ...theme.shadows.sm,
   },
-  summaryRow: {
+  divider: { height: 1, backgroundColor: c.borderDefault },
+  statsRow: { flexDirection: 'row', gap: theme.spacing[3] },
+  stat: { flex: 1, gap: theme.spacing[2] },
+  sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
+  chart: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: theme.spacing[2],
+    height: CHART_HEIGHT,
+    borderBottomWidth: 1,
+    borderBottomColor: c.borderDefault,
+  },
+  barSlot: { flex: 1, height: CHART_HEIGHT, justifyContent: 'flex-end' },
+  bar: { borderTopLeftRadius: theme.radius.sm, borderTopRightRadius: theme.radius.sm },
+  chartLabels: { flexDirection: 'row', gap: theme.spacing[2] },
+  chartLabel: { flex: 1, textAlign: 'center' },
+  list: { backgroundColor: c.bgSurface, borderRadius: theme.radius.lg, overflow: 'hidden' },
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: theme.spacing[4],
+    minHeight: 64,
+    paddingLeft: theme.spacing[5],
+    paddingRight: theme.spacing[4],
   },
-  summaryLabel: { letterSpacing: 0.8 },
-  summaryValue: { flexShrink: 1, textAlign: 'right' },
-  summaryDivider: { height: 1, backgroundColor: c.borderDefault },
-  section: { gap: theme.spacing[4] },
-  sectionLabel: { letterSpacing: 0.8 },
-  catRow: { gap: theme.spacing[2] },
-  catHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  catAmounts: { flexDirection: 'row', gap: theme.spacing[4], alignItems: 'center' },
-  barTrack: {
-    height: 4,
-    backgroundColor: c.bgElevated,
-    borderRadius: theme.radius.full,
-    overflow: 'hidden',
-  },
-  barFill: {
-    height: 4,
-    backgroundColor: c.accentPrimary,
-    borderRadius: theme.radius.full,
-  },
-  empty: { alignItems: 'center', gap: theme.spacing[4], paddingTop: theme.spacing[10] },
-  emptyText: { textAlign: 'center' },
+  rowBorder: { borderTopWidth: 1, borderTopColor: c.borderDefault },
+  pressed: { backgroundColor: c.bgElevated },
+  flex: { flex: 1, gap: theme.spacing[1] },
+  rowAmounts: { alignItems: 'flex-end', gap: theme.spacing[1] },
 }));

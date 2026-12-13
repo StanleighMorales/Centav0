@@ -67,7 +67,7 @@ export default function RecurringScreen() {
         ]}
         showsVerticalScrollIndicator={false}
         ListEmptyComponent={
-          loading ? null : (
+          loading ? undefined : (
             <EmptyState icon="repeat" title="No recurring transactions" subtitle="Tap + to add salary, rent, or a subscription" />
           )
         }

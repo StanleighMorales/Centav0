@@ -456,6 +456,30 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    name: '022_funds',
+    up: async (db) => {
+      // A fund names money set aside; fund_holdings says which account holds how much of it.
+      // The money never leaves the account, so balances are untouched.
+      await db.execAsync(`
+        CREATE TABLE funds (
+          id TEXT PRIMARY KEY NOT NULL, userId TEXT NOT NULL,
+          name TEXT NOT NULL, icon TEXT NOT NULL,
+          createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, deletedAt TEXT,
+          isDirty INTEGER NOT NULL DEFAULT 1, syncedAt TEXT
+        );
+        CREATE TABLE fund_holdings (
+          id TEXT PRIMARY KEY NOT NULL, userId TEXT NOT NULL,
+          fundId TEXT NOT NULL, accountId TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0,
+          createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, deletedAt TEXT,
+          isDirty INTEGER NOT NULL DEFAULT 1, syncedAt TEXT,
+          UNIQUE (fundId, accountId),
+          FOREIGN KEY (fundId)    REFERENCES funds(id),
+          FOREIGN KEY (accountId) REFERENCES accounts(id)
+        );
+      `);
+    },
+  },
 ];
 
 /** Highest migration this app build knows how to run — stamped into backup filenames. */

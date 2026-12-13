@@ -11,6 +11,7 @@ import { SqliteLendingPaymentRepository } from './sqlite/SqliteLendingPaymentRep
 import { SqliteRecurringTransactionRepository } from './sqlite/SqliteRecurringTransactionRepository';
 import { SqliteTransactionItemRepository } from './sqlite/SqliteTransactionItemRepository';
 import { SqliteInvestmentRepository } from './sqlite/SqliteInvestmentRepository';
+import { SqliteFundRepository } from './sqlite/SqliteFundRepository';
 
 export const investmentRepo = new SqliteInvestmentRepository();
 export const accountRepo = new SqliteAccountRepository();
@@ -24,6 +25,7 @@ export const allocationRepo = new SqliteAllocationRepository();
 export const lendingPersonRepo = new SqliteLendingPersonRepository();
 export const lendingRepo = new SqliteLendingRepository();
 export const lendingPaymentRepo = new SqliteLendingPaymentRepository();
+export const fundRepo = new SqliteFundRepository();
 export const recurringTransactionRepo = new SqliteRecurringTransactionRepository();
 
 export { getSetting, setSetting } from './settings';

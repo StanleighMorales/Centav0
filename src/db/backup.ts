@@ -81,7 +81,8 @@ async function extractAttachments(stagedDb: SQLite.SQLiteDatabase): Promise<void
     if (!row) continue;
     const file = new File(Paths.document, dest.folder, dest.name);
     file.create({ intermediates: true, overwrite: true });
-    file.write(row.data);
+    // Async since SDK 58: the file must be on disk before the row points at it.
+    await file.write(row.data);
     await stagedDb.runAsync(`UPDATE transactions SET receiptUri = ? WHERE receiptUri = ?`, [file.uri, uri]);
     await stagedDb.runAsync(`UPDATE investment_documents SET uri = ? WHERE uri = ?`, [file.uri, uri]);
   }

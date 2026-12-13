@@ -51,7 +51,7 @@ export default function InvestmentsScreen() {
         keyExtractor={(r) => r.inv.id}
         contentContainerStyle={[styles.list, rows.length === 0 && styles.listEmpty, { paddingBottom: 96 + insets.bottom }]}
         showsVerticalScrollIndicator={false}
-        ListHeaderComponent={rows.length === 0 ? null : (
+        ListHeaderComponent={rows.length === 0 ? undefined : (
           <View style={styles.hero}>
             <AppText variant="labelSm" color="textMuted">NET POSITION</AppText>
             <Amount value={net} variant="amountLg" />
@@ -67,7 +67,7 @@ export default function InvestmentsScreen() {
             </View>
           </View>
         )}
-        ListEmptyComponent={loading ? null : (
+        ListEmptyComponent={loading ? undefined : (
           <EmptyState icon="trending-up" title="No investments yet" subtitle="Tap + to add a stake, attach its contract and log returns" />
         )}
         renderItem={({ item: { inv, stats } }) => (

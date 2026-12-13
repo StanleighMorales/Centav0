@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ScrollView } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   useAnimatedStyle, useSharedValue, withTiming, runOnJS,
@@ -22,9 +22,11 @@ type Props = {
   onPress: (account: Account) => void;
   /** Receives the group's account ids in their new order. */
   onReorder: (ids: string[]) => void;
+  /** Amount set aside in funds, per account id. Those accounts show their free money by default. */
+  allocated?: Record<string, number>;
 };
 
-export function AccountCarousel({ accounts, onPress, onReorder }: Props) {
+export function AccountCarousel({ accounts, onPress, onReorder, allocated = {} }: Props) {
   const styles = useStyles();
   const [draggingId, setDraggingId] = useState<string | null>(null);
 
@@ -47,6 +49,7 @@ export function AccountCarousel({ accounts, onPress, onReorder }: Props) {
         <DraggableCard
           key={account.id}
           account={account}
+          allocated={allocated[account.id] ?? 0}
           index={index}
           count={accounts.length}
           dragging={draggingId === account.id}
@@ -61,6 +64,7 @@ export function AccountCarousel({ accounts, onPress, onReorder }: Props) {
 
 type CardProps = {
   account: Account;
+  allocated: number;
   index: number;
   count: number;
   dragging: boolean;
@@ -70,10 +74,13 @@ type CardProps = {
 };
 
 function DraggableCard({
-  account, index, count, dragging, onDragChange, onMove, onPress,
+  account, allocated, index, count, dragging, onDragChange, onMove, onPress,
 }: CardProps) {
   const styles = useStyles();
   const { colors } = useTheme();
+  // Free money by default; the allocation tag flips it to the account's actual balance.
+  const [showActual, setShowActual] = useState(false);
+  const shown = allocated > 0 && !showActual ? Math.round((account.currentBalance - allocated) * 100) / 100 : account.currentBalance;
   const offsetX = useSharedValue(0);
   const lift = useSharedValue(0);
 
@@ -98,7 +105,9 @@ function DraggableCard({
     });
 
   // Exclusive: the tap only fires when the drag never activated.
-  const tap = Gesture.Tap().onEnd(() => { runOnJS(onPress)(account); });
+  // The allocation tag has its own detector; the card's tap waits for it, so tapping the tag doesn't open the account.
+  const tagTap = Gesture.Tap().hitSlop(theme.spacing[3]).onEnd(() => { runOnJS(setShowActual)(!showActual); });
+  const tap = Gesture.Tap().requireExternalGestureToFail(tagTap).onEnd(() => { runOnJS(onPress)(account); });
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: offsetX.value }, { scale: 1 + lift.value * 0.06 }],
@@ -109,18 +118,33 @@ function DraggableCard({
     <GestureDetector gesture={Gesture.Exclusive(drag, tap)}>
       <Animated.View
         accessibilityRole="button"
-        accessibilityLabel={`${account.name}, ${account.typeName}, ${formatPHP(account.currentBalance)}. Long press to reorder.`}
+        accessibilityLabel={`${account.name}, ${account.typeName}, ${formatPHP(account.currentBalance)}${allocated > 0 ? `, ${formatPHP(allocated)} allocated, ${formatPHP(account.currentBalance - allocated)} free` : ''}. Long press to reorder.`}
         style={[styles.card, dragging && styles.cardDragging, animatedStyle]}
       >
-        <Feather name={accountIcon(account)} size={16} color={colors.accentPrimary} />
+        <View style={styles.top}>
+          <Feather name={accountIcon(account)} size={16} color={colors.accentPrimary} />
+          {allocated > 0 ? (
+            <GestureDetector gesture={tagTap}>
+              <View
+                accessible
+                accessibilityRole="button"
+                accessibilityLabel={showActual ? 'Show free to spend' : `${formatPHP(allocated)} allocated. Show actual balance`}
+                style={[styles.tag, showActual && styles.tagActive]}
+              >
+                <Feather name="pie-chart" size={10} color={colors.alloc} />
+                <AppText variant="labelSm" color="alloc">{formatPHP(allocated)}</AppText>
+              </View>
+            </GestureDetector>
+          ) : null}
+        </View>
         <AppText variant="bodySm" numberOfLines={1} style={styles.name}>
-          {account.name}
+          {allocated > 0 ? `${account.name} · ${showActual ? 'actual' : 'free'}` : account.name}
         </AppText>
         <AppText
           variant="amountSm"
-          color={account.currentBalance >= 0 ? 'textPrimary' : 'negative'}
+          color={shown >= 0 ? 'textPrimary' : 'negative'}
         >
-          {formatPHP(account.currentBalance)}
+          {formatPHP(shown)}
         </AppText>
       </Animated.View>
     </GestureDetector>
@@ -149,5 +173,23 @@ const useStyles = makeStyles((c) => ({
   },
   name: {
     color: c.textSecondary,
+  },
+  top: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  tag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing[1],
+    paddingHorizontal: theme.spacing[2],
+    borderRadius: theme.radius.full,
+    borderWidth: 1,
+    borderColor: c.allocBorder,
+    backgroundColor: c.allocSubtle,
+  },
+  tagActive: {
+    borderColor: c.alloc,
   },
 }));

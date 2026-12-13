@@ -184,6 +184,14 @@ export interface CreateAllocationInput {
   categoryId?: string; accountId?: string;
   amount: number; period: AllocationPeriod; startDate: string;
 }
+/** Money set aside for something (Coffee, a loan). It stays in its accounts but is not free to spend. */
+export interface Fund extends AuditFields, LocalSyncFields {
+  id: string; userId: string; name: string; icon: string;
+  /** Per account; only amounts above zero. */
+  holdings: FundHolding[];
+}
+export interface FundHolding { accountId: string; amount: number; }
+
 export interface AllocationProgress { allocated: number; spent: number; remaining: number; percent: number; }
 
 export interface SpentSummary { from: string; to: string; total: number; count: number; }

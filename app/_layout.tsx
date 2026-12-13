@@ -74,7 +74,7 @@ export default function RootLayout() {
     return (
       <View style={styles.center}>
         <Image
-          source={require('../assets/centav0-icon-v1.png')}
+          source={require('../assets/centav0-logo.png')}
           style={styles.logo}
           resizeMode="contain"
           accessibilityLabel="Centav0"

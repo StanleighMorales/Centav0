@@ -7,12 +7,13 @@ import { DatePicker } from '../ui/DatePicker';
 import { Select } from '../ui/Select';
 import { Button } from '../ui/Button';
 import { AppText } from '../ui/AppText';
-import { debtPaymentRepo, accountRepo } from '../../repositories';
+import { debtPaymentRepo, accountRepo, fundRepo } from '../../repositories';
 import { theme, makeStyles } from '../../theme';
 import { nowIso } from '../../utils/date';
 import { formatPHP } from '../../utils/currency';
 import { ACCUMULATED_ID, accumulatedTotal, splitAcrossAccounts } from '../../utils/accumulated';
-import type { Account } from '../../domain/types';
+import { fundSourceOptions, parseFundSource } from '../../utils/funds';
+import type { Account, Fund } from '../../domain/types';
 
 type Props = {
   visible: boolean;
@@ -43,6 +44,7 @@ export function AddPaymentSheet({ visible, onClose, onSuccess, debtId, creditor,
   const [date, setDate] = useState(nowIso());
   const [accountId, setAccountId] = useState('');
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [funds, setFunds] = useState<Fund[]>([]);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -53,6 +55,7 @@ export function AddPaymentSheet({ visible, onClose, onSuccess, debtId, creditor,
       setDate(nowIso());
       setAccountId('');
       setErrors({});
+      fundRepo.list().then(setFunds);
       accountRepo.list().then((accs) => {
         setAccounts(accs);
         // A credit line can't be paid with another credit line, so drop a spoken card source.
@@ -73,7 +76,11 @@ export function AddPaymentSheet({ visible, onClose, onSuccess, debtId, creditor,
   ];
 
   const isAccumulated = accountId === ACCUMULATED_ID;
-  const selectedAccount = accounts.find((a) => a.id === accountId);
+  // A fund source pays from the account holding it, then takes the amount off the fund.
+  const fundPick = parseFundSource(accountId);
+  const fundHeld = funds.find((f) => f.id === fundPick?.fundId)?.holdings.find((h) => h.accountId === fundPick?.accountId)?.amount ?? 0;
+  const payingAccountId = fundPick?.accountId ?? accountId;
+  const selectedAccount = accounts.find((a) => a.id === payingAccountId);
   const totalAvailable = accumulatedTotal(accounts);
   const portions = isAccumulated && amount > 0 ? splitAcrossAccounts(accounts, amount) : null;
 
@@ -83,7 +90,8 @@ export function AddPaymentSheet({ visible, onClose, onSuccess, debtId, creditor,
     if (!accountId) errs.accountId = 'Select an account';
     if (amount > outstandingBalance) errs.amount = 'Payment is more than the remaining debt';
     if (isAccumulated && amount > totalAvailable) errs.amount = 'Payment is more than your accumulated balance';
-    if (selectedAccount && amount > selectedAccount.currentBalance) {
+    if (fundPick && amount > fundHeld) errs.amount = `Only ${formatPHP(fundHeld)} left in this fund here`;
+    else if (selectedAccount && amount > selectedAccount.currentBalance) {
       errs.amount = 'Payment is more than this account has';
     }
     if (Object.keys(errs).length > 0) { setErrors(errs); return; }
@@ -96,7 +104,8 @@ export function AddPaymentSheet({ visible, onClose, onSuccess, debtId, creditor,
           await debtPaymentRepo.create(debtId, { amount: portion.amount, date, accountId: portion.account.id });
         }
       } else {
-        await debtPaymentRepo.create(debtId, { amount, date, accountId });
+        await debtPaymentRepo.create(debtId, { amount, date, accountId: payingAccountId });
+        if (fundPick) await fundRepo.release(fundPick.fundId, fundPick.accountId, amount);
       }
       onSuccess();
       onClose();
@@ -117,6 +126,7 @@ export function AddPaymentSheet({ visible, onClose, onSuccess, debtId, creditor,
         label: `${a.name} (${formatPHP(a.currentBalance)})`,
         value: a.id,
       })),
+    ...fundSourceOptions(funds, accounts.filter((a) => !cashOnly || !a.allowsOverdraft), formatPHP),
   ];
 
   return (

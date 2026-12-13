@@ -96,7 +96,7 @@ export default function BudgetsScreen() {
         ]}
         showsVerticalScrollIndicator={false}
         ListEmptyComponent={
-          loading ? null : (
+          loading ? undefined : (
             <EmptyState icon="pie-chart" title="No budgets yet" subtitle="Tap + to set a spending limit" />
           )
         }

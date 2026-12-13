@@ -56,6 +56,14 @@ export function monthRangeIso(date: Date = new Date()): { from: string; to: stri
   return { from, to };
 }
 
+/** Range of Manila calendar month `m` (0-based) of year `y`. */
+export function calendarMonthRangeIso(y: number, m: number): { from: string; to: string } {
+  return {
+    from: new Date(Date.UTC(y, m, 1, 0, 0, 0, 0) - MANILA_OFFSET).toISOString(),
+    to: new Date(Date.UTC(y, m + 1, 0, 23, 59, 59, 999) - MANILA_OFFSET).toISOString(),
+  };
+}
+
 export type Period = 'day' | 'week' | 'month' | 'year';
 
 const dayStart = (y: number, m: number, d: number) =>

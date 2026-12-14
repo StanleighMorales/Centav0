@@ -55,6 +55,7 @@ export class SqliteDebtPaymentRepository {
     const id = newId();
     const now = nowIso();
     const amount = roundCentavos(input.amount);
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter a payment amount');
     const debt = await db.getFirstAsync<any>(
       `SELECT outstandingBalance, linkedAccountId FROM debts WHERE id = ? AND userId = ? AND deletedAt IS NULL`,
       [debtId, FIXED_USER_ID],
@@ -70,6 +71,16 @@ export class SqliteDebtPaymentRepository {
       throw new Error('Payment exceeds account balance');
     }
     await db.withTransactionAsync(async () => {
+      if (input.fundId) {
+        // Consume the reservation atomically: a failed payment must leave the fund untouched.
+        const released = await db.runAsync(
+          `UPDATE fund_holdings SET amount = ROUND(amount - ?, 2), updatedAt = ?, isDirty = 1
+           WHERE fundId = ? AND accountId = ? AND userId = ? AND deletedAt IS NULL AND ROUND(amount, 2) >= ?
+           AND EXISTS (SELECT 1 FROM funds WHERE id = ? AND userId = ? AND deletedAt IS NULL)`,
+          [amount, now, input.fundId, input.accountId, FIXED_USER_ID, amount, input.fundId, FIXED_USER_ID],
+        );
+        if (released.changes !== 1) throw new Error('This fund cannot cover the payment from this account');
+      }
       await db.runAsync(
         `INSERT INTO debt_payments (id, userId, debtId, date, amount, accountId, createdAt, updatedAt, deletedAt, isDirty, syncedAt)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, NULL)`,

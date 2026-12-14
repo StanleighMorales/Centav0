@@ -3,6 +3,7 @@ import { View, ScrollView, Pressable, Alert, Modal, AccessibilityInfo, StyleShee
 import Reanimated, { FadeIn, FadeOut, ZoomIn, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
+import { Check, ReceiptText, X } from 'lucide-react-native';
 import { AppText } from '../ui/AppText';
 import { CategoryIcon } from '../ui/CategoryIcon';
 import { TAB_BAR_SPACE } from '../nav/FloatingTabBar';
@@ -108,9 +109,9 @@ export function QuickActions({ accounts, funds, onRecorded }: Props) {
     }
   }
 
-  const launcherIcon = (name: React.ComponentProps<typeof Feather>['name'], color: string) => (
-    <Reanimated.View key={name} entering={ZoomIn.springify().damping(14)}>
-      <Feather name={name} size={22} color={color} />
+  const launcherIcon = (name: 'receipt' | 'check' | 'close', color: string) => (
+    <Reanimated.View key={name} entering={ZoomIn.springify().damping(14)} style={styles.launcherIcon}>
+      {name === 'check' ? <Check size={22} color={color} /> : name === 'close' ? <X size={22} color={color} /> : <ReceiptText size={22} color={color} />}
     </Reanimated.View>
   );
 
@@ -123,7 +124,8 @@ export function QuickActions({ accounts, funds, onRecorded }: Props) {
         accessibilityHint="Opens your one-tap expense buttons"
         style={({ pressed }) => [styles.launcher, { bottom }, pressed && styles.pressed]}
       >
-        {done ? launcherIcon('check', colors.positive) : launcherIcon('zap', colors.accentPrimary)}
+        {done ? launcherIcon('check', colors.positive) : launcherIcon('receipt', colors.accentPrimary)}
+        <AppText variant="labelLg" color="accentText">{done ? 'Recorded' : 'Quick expenses'}</AppText>
       </Pressable>
 
       <Modal visible={modalUp} transparent animationType="none" statusBarTranslucent onRequestClose={() => hide()}>
@@ -185,7 +187,8 @@ export function QuickActions({ accounts, funds, onRecorded }: Props) {
           accessibilityLabel="Close quick expenses"
           style={[styles.launcher, styles.launcherOpen, { bottom }]}
         >
-          {open ? launcherIcon('x', colors.textPrimary) : launcherIcon('zap', colors.accentPrimary)}
+          {open ? launcherIcon('close', colors.textPrimary) : launcherIcon('receipt', colors.accentPrimary)}
+          <AppText variant="labelLg">{open ? 'Close' : 'Quick expenses'}</AppText>
         </Pressable>
       </Modal>
 
@@ -212,8 +215,10 @@ const useStyles = makeStyles((c) => ({
   launcher: {
     position: 'absolute',
     right: theme.spacing[5],
-    width: LAUNCHER,
     height: LAUNCHER,
+    paddingHorizontal: theme.spacing[4],
+    flexDirection: 'row',
+    gap: theme.spacing[2],
     borderRadius: theme.radius.full,
     backgroundColor: c.bgElevated,
     borderWidth: 1,
@@ -222,6 +227,7 @@ const useStyles = makeStyles((c) => ({
     justifyContent: 'center',
     ...theme.shadows.md,
   },
+  launcherIcon: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
   launcherOpen: { borderColor: c.borderStrong },
   pressed: { transform: [{ scale: 0.94 }] },
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: c.scrim },

@@ -73,7 +73,7 @@ export function AmountInput({ label, value, onChange, error, autoFocus, right, m
             accessibilityState={{ disabled: !!disableMax }}
             style={({ pressed }) => [styles.maxButton, disableMax && styles.maxDisabled, pressed && styles.maxPressed]}
           >
-            <AppText variant="labelLg" color="accentText">Max</AppText>
+            <AppText variant="labelLg" color="accentPrimary" style={styles.maxText}>Max</AppText>
           </Pressable>
         ) : null}
         {right}
@@ -101,7 +101,8 @@ const useStyles = makeStyles((c) => ({
   },
   inputError: { borderBottomColor: c.negative },
   symbol: { marginRight: theme.spacing[2] },
-  maxButton: { minWidth: 48, minHeight: 44, marginLeft: theme.spacing[2], alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.md, backgroundColor: c.accentSubtle },
+  maxButton: { minWidth: 48, minHeight: 44, marginLeft: theme.spacing[2], alignItems: 'center', justifyContent: 'center' },
+  maxText: { textDecorationLine: 'underline' },
   maxDisabled: { opacity: 0.4 },
   maxPressed: { opacity: 0.7 },
   input: {

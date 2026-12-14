@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, TextInput } from 'react-native';
+import { View, TextInput, Pressable } from 'react-native';
 import { AppText } from './AppText';
 import { theme, makeStyles, useTheme } from '../../theme';
+import { maxAvailable } from '../../utils/amountLimits';
+import { formatPHP } from '../../utils/currency';
 
 type Props = {
   label: string;
@@ -9,19 +11,27 @@ type Props = {
   onChange: (value: number) => void;
   error?: string;
   autoFocus?: boolean;
+  /** Shown at the end of the input row, e.g. a Max shortcut. */
+  right?: React.ReactNode;
+  /** Available money, capped by the amount owed when this is a repayment. */
+  maxAmount?: number;
+  maxDisabled?: boolean;
 };
 
-// ponytail: keeps raw string for editing, converts to number on blur
-export function AmountInput({ label, value, onChange, error, autoFocus }: Props) {
+// Keep the user's decimal text while sending numeric changes to the parent.
+export function AmountInput({ label, value, onChange, error, autoFocus, right, maxAmount, maxDisabled }: Props) {
   const styles = useStyles();
   const { colors } = useTheme();
   const [raw, setRaw] = useState(value > 0 ? String(value) : '');
-  const skipNextSync = useRef(false);
+  const lastTypedValue = useRef<number | undefined>(undefined);
+  const maximum = maxAvailable(maxAmount ?? 0);
+  const disableMax = maxDisabled || maximum <= 0;
 
   // Resync when `value` changes from outside (e.g. loading a record to edit) —
   // skip right after our own onChange so mid-typing decimals aren't clobbered.
   useEffect(() => {
-    if (skipNextSync.current) { skipNextSync.current = false; return; }
+    if (lastTypedValue.current === value) { lastTypedValue.current = undefined; return; }
+    lastTypedValue.current = undefined;
     setRaw(value > 0 ? String(value) : '');
   }, [value]);
 
@@ -31,8 +41,9 @@ export function AmountInput({ label, value, onChange, error, autoFocus }: Props)
     const normalized = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : cleaned;
     setRaw(normalized);
     const num = parseFloat(normalized);
-    skipNextSync.current = true;
-    onChange(isNaN(num) ? 0 : num);
+    const next = isNaN(num) ? 0 : num;
+    lastTypedValue.current = next;
+    onChange(next);
   }
 
   return (
@@ -53,6 +64,19 @@ export function AmountInput({ label, value, onChange, error, autoFocus }: Props)
           autoFocus={autoFocus}
           style={styles.input}
         />
+        {maxAmount !== undefined ? (
+          <Pressable
+            onPress={() => { lastTypedValue.current = undefined; setRaw(String(maximum)); onChange(maximum); }}
+            disabled={disableMax}
+            accessibilityRole="button"
+            accessibilityLabel={`Use maximum ${label.toLowerCase()}, ${formatPHP(maximum)}`}
+            accessibilityState={{ disabled: !!disableMax }}
+            style={({ pressed }) => [styles.maxButton, disableMax && styles.maxDisabled, pressed && styles.maxPressed]}
+          >
+            <AppText variant="labelLg" color="accentText">Max</AppText>
+          </Pressable>
+        ) : null}
+        {right}
       </View>
       {error ? (
         <AppText variant="bodySm" color="negative">
@@ -77,6 +101,9 @@ const useStyles = makeStyles((c) => ({
   },
   inputError: { borderBottomColor: c.negative },
   symbol: { marginRight: theme.spacing[2] },
+  maxButton: { minWidth: 48, minHeight: 44, marginLeft: theme.spacing[2], alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.md, backgroundColor: c.accentSubtle },
+  maxDisabled: { opacity: 0.4 },
+  maxPressed: { opacity: 0.7 },
   input: {
     flexShrink: 1,
     minWidth: 120,

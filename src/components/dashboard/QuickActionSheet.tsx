@@ -9,7 +9,8 @@ import { AppText } from '../ui/AppText';
 import { IconPicker } from '../categories/IconPicker';
 import { categoryRepo } from '../../repositories';
 import { isSpending } from '../../utils/accounts';
-import { fundSourceOptions } from '../../utils/funds';
+import { fundSourceOptions, parseFundSource } from '../../utils/funds';
+import { maxAvailable } from '../../utils/amountLimits';
 import { formatPHP } from '../../utils/currency';
 import { newId } from '../../utils/id';
 import { theme, makeStyles } from '../../theme';
@@ -58,6 +59,10 @@ export function QuickActionSheet({ visible, initial, accounts, funds, onClose, o
   }, [visible]);
 
   const spending = accounts.filter(isSpending);
+  const fundPick = source ? parseFundSource(source) : null;
+  const payingAccount = spending.find((a) => a.id === (fundPick?.accountId ?? source));
+  const fundHeld = funds.find((f) => f.id === fundPick?.fundId)?.holdings.find((h) => h.accountId === fundPick?.accountId)?.amount ?? 0;
+  const maximum = fundPick ? maxAvailable(fundHeld, payingAccount?.currentBalance ?? 0) : maxAvailable(payingAccount?.currentBalance ?? 0);
   const sourceOptions = [
     ...spending.map((a) => ({ label: `${a.name} (${formatPHP(a.currentBalance)})`, value: a.id })),
     ...fundSourceOptions(funds, spending, formatPHP),
@@ -83,7 +88,7 @@ export function QuickActionSheet({ visible, initial, accounts, funds, onClose, o
         <AppTextInput label="Label (optional with an icon)" value={label} onChangeText={setLabel} placeholder="e.g. Coffee" error={errors.label} />
         {/* Tapping the chosen icon again clears it, for a label-only button. */}
         <IconPicker value={icon} onChange={(i) => setIcon(i === icon ? null : i)} />
-        <AmountInput label="Amount" value={amount} onChange={setAmount} error={errors.amount} />
+        <AmountInput label="Amount" value={amount} onChange={setAmount} error={errors.amount} maxAmount={maximum} />
         <Select
           label="Category"
           options={categories.map((c) => ({ label: c.name, value: c.id }))}

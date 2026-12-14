@@ -20,6 +20,7 @@ import { accountRepo, categoryRepo, debtRepo, transactionRepo, transactionItemRe
 import { nowIso } from '../../utils/date';
 import { scanReceipt } from '../../utils/receiptScan';
 import { formatPHP } from '../../utils/currency';
+import { maxAvailable } from '../../utils/amountLimits';
 import { ACCUMULATED_ID, accumulatedTotal, splitAcrossAccounts } from '../../utils/accumulated';
 import { theme, makeStyles, useTheme } from '../../theme';
 import type { Account, Category, Debt, Transaction, TransactionItemInput } from '../../domain/types';
@@ -167,6 +168,13 @@ export function AddTransactionSheet({ visible, onClose, onSuccess, initial, lock
   const isAccumulated = accountId === ACCUMULATED_ID;
   // Accumulated Balance is a virtual source: new expenses only, split across real accounts.
   const allowAccumulated = type === 'Expense' && !initial;
+  const selectedAccount = accounts.find((a) => a.id === accountId);
+  const reversedAmount = initial && initial.accountId === accountId
+    ? initial.type === 'Expense' ? initial.amount : initial.type === 'Income' ? -initial.amount : 0
+    : 0;
+  const maximum = type === 'Expense'
+    ? isAccumulated ? maxAvailable(accumulatedTotal(accounts)) : maxAvailable((selectedAccount?.currentBalance ?? 0) + reversedAmount)
+    : undefined;
 
   async function handleSave() {
     const errs: Record<string, string> = {};
@@ -232,7 +240,7 @@ export function AddTransactionSheet({ visible, onClose, onSuccess, initial, lock
           <Segmented options={TYPES} value={type} onChange={changeType} />
         )}
 
-        <AmountInput label="Amount" value={amount} onChange={setAmount} error={errors.amount} />
+        <AmountInput label="Amount" value={amount} onChange={setAmount} error={errors.amount} maxAmount={maximum} maxDisabled={saving} />
         <View style={styles.pickerRow}>
           <View style={styles.pickerFlex}>
             <Select

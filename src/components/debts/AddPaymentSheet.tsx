@@ -104,8 +104,7 @@ export function AddPaymentSheet({ visible, onClose, onSuccess, debtId, creditor,
           await debtPaymentRepo.create(debtId, { amount: portion.amount, date, accountId: portion.account.id });
         }
       } else {
-        await debtPaymentRepo.create(debtId, { amount, date, accountId: payingAccountId });
-        if (fundPick) await fundRepo.release(fundPick.fundId, fundPick.accountId, amount);
+        await debtPaymentRepo.create(debtId, { amount, date, accountId: payingAccountId, fundId: fundPick?.fundId });
       }
       onSuccess();
       onClose();

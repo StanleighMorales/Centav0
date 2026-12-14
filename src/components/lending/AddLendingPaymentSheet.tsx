@@ -11,6 +11,7 @@ import { lendingPaymentRepo, accountRepo } from '../../repositories';
 import { theme, makeStyles } from '../../theme';
 import { nowIso } from '../../utils/date';
 import { formatPHP } from '../../utils/currency';
+import { maxAvailable } from '../../utils/amountLimits';
 import type { Account } from '../../domain/types';
 
 type Props = {
@@ -104,6 +105,8 @@ export function AddLendingPaymentSheet({ visible, onClose, onSuccess, lendingId,
             value={customAmount}
             onChange={setCustomAmount}
             error={errors.amount}
+            maxAmount={maxAvailable(outstandingBalance)}
+            maxDisabled={saving}
             autoFocus
           />
         )}

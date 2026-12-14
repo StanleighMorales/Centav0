@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
 import { SheetScrollView as ScrollView } from '../ui/BottomSheet';
 import { BottomSheet } from '../ui/BottomSheet';
 import { AmountInput } from '../ui/AmountInput';
@@ -11,6 +11,7 @@ import { AppText } from '../ui/AppText';
 import { accountRepo, transactionRepo } from '../../repositories';
 import { nowIso } from '../../utils/date';
 import { formatPHP } from '../../utils/currency';
+import { maxAvailable } from '../../utils/amountLimits';
 import { theme, makeStyles } from '../../theme';
 import type { Account } from '../../domain/types';
 
@@ -61,7 +62,7 @@ export function TransferSheet({ visible, onClose, onSuccess, prefill }: Props) {
 
   async function handleSave() {
     const errs: Record<string, string> = {};
-    if (amount <= 0) errs.amount = 'Enter an amount';
+    if (!Number.isFinite(amount) || amount <= 0) errs.amount = 'Enter an amount';
     if (!accountId) errs.accountId = 'Select a source account';
     if (!toAccountId) errs.toAccountId = 'Select a destination account';
     if (accountId && toAccountId && accountId === toAccountId) errs.toAccountId = 'Pick a different account';
@@ -99,17 +100,8 @@ export function TransferSheet({ visible, onClose, onSuccess, prefill }: Props) {
           value={amount}
           onChange={setAmount}
           error={errors.amount}
-          right={source && source.currentBalance > 0 ? (
-          <Pressable
-            onPress={() => setAmount(source.currentBalance)}
-            accessibilityRole="button"
-            accessibilityLabel={`Transfer all funds from ${source.name}`}
-            hitSlop={12}
-            style={styles.maxButton}
-          >
-            <AppText variant="labelLg" color="accentPrimary" style={styles.maxText}>Max</AppText>
-          </Pressable>
-        ) : null}
+          maxAmount={maxAvailable(source?.currentBalance ?? 0)}
+          maxDisabled={saving}
         />
         <Select
           label="From Account"
@@ -161,7 +153,5 @@ const useStyles = makeStyles((c) => ({
     padding: theme.spacing[4],
     gap: theme.spacing[2],
   },
-  maxButton: { marginLeft: theme.spacing[2] },
-  maxText: { textDecorationLine: 'underline' },
-  bottomPad:{ height: theme.spacing[5] },
+  bottomPad: { height: theme.spacing[5] },
 }));

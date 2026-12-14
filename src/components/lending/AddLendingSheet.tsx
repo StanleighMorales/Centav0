@@ -10,6 +10,7 @@ import { Button } from '../ui/Button';
 import { lendingRepo, lendingPersonRepo, accountRepo } from '../../repositories';
 import { theme, makeStyles } from '../../theme';
 import { nowIso } from '../../utils/date';
+import { maxAvailable } from '../../utils/amountLimits';
 import type { Lending, LendingPerson, Account } from '../../domain/types';
 
 const NEW_PERSON = '__new__';
@@ -122,6 +123,8 @@ export function AddLendingSheet({ visible, onClose, onSuccess, initial }: Props)
               value={amount}
               onChange={setAmount}
               error={errors.amount}
+              maxAmount={maxAvailable(accounts.find((a) => a.id === accountId)?.currentBalance ?? 0)}
+              maxDisabled={saving}
             />
             <Select
               label="From Account"

@@ -13,6 +13,7 @@ import { isSpending } from '../../utils/accounts';
 import { freeIn, fundTotal } from '../../utils/funds';
 import { formatPHP } from '../../utils/currency';
 import { nowIso } from '../../utils/date';
+import { maxAvailable } from '../../utils/amountLimits';
 import { theme, makeStyles, useTheme } from '../../theme';
 import type { Account, Category, Debt, DebtType, Fund } from '../../domain/types';
 
@@ -71,6 +72,9 @@ export function FundSheet({ fund: openFund, funds, accounts, onClose, onSuccess,
   const limit = mode === 'allocate' ? (account ? freeIn(account, funds) : 0) : held;
   const debt = debts.find((d) => d.id === debtId);
   const eligibleDebts = debts.filter((d) => d.debtType === purpose && d.status !== 'Paid' && d.outstandingBalance > 0);
+  const maximum = mode === 'allocate'
+    ? maxAvailable(limit)
+    : maxAvailable(held, account?.currentBalance ?? 0, purpose === 'expense' ? held : debt?.outstandingBalance ?? 0);
   const editableAccounts = accounts.filter((a) => isSpending(a) || fund.holdings.some((h) => h.accountId === a.id));
   const editedTotal = editableAccounts.reduce((sum, a) => sum + (editAmounts[a.id] ?? 0), 0);
 
@@ -184,7 +188,7 @@ export function FundSheet({ fund: openFund, funds, accounts, onClose, onSuccess,
               const available = isSpending(a) ? Math.max(0, freeIn(a, funds) + previous) : previous;
               return (
                 <View key={a.id} style={styles.editAccount}>
-                  <AmountInput label={`Reserved in ${a.name}`} value={next} onChange={(value) => setEditAmounts((current) => ({ ...current, [a.id]: value }))} />
+                  <AmountInput label={`Reserved in ${a.name}`} value={next} onChange={(value) => setEditAmounts((current) => ({ ...current, [a.id]: value }))} maxAmount={maxAvailable(available)} maxDisabled={saving} />
                   <AppText variant="bodySm" color={next > previous && next > available ? 'negative' : 'textMuted'}>
                     {formatPHP(available)} available for this fund · {formatPHP(freeIn(a, funds) + previous - next)} free after saving
                   </AppText>
@@ -206,7 +210,7 @@ export function FundSheet({ fund: openFund, funds, accounts, onClose, onSuccess,
                 ? 'The money stays in the account. It just stops counting toward your Balance.'
                 : 'Choose what you are paying for. Repayments update the selected debt and its payment history.'}
             </AppText>
-            <AmountInput label="Amount" value={amount} onChange={setAmount} error={errors.amount} />
+            <AmountInput label="Amount" value={amount} onChange={setAmount} error={errors.amount} maxAmount={maximum} maxDisabled={saving} />
             <Select
               label={mode === 'allocate' ? 'From Account' : 'Paid From'}
               options={

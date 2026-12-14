@@ -13,6 +13,7 @@ import { nowIso } from '../../utils/date';
 import { formatPHP } from '../../utils/currency';
 import { ACCUMULATED_ID, accumulatedTotal, splitAcrossAccounts } from '../../utils/accumulated';
 import { fundSourceOptions, parseFundSource } from '../../utils/funds';
+import { maxAvailable } from '../../utils/amountLimits';
 import type { Account, Fund } from '../../domain/types';
 
 type Props = {
@@ -82,6 +83,9 @@ export function AddPaymentSheet({ visible, onClose, onSuccess, debtId, creditor,
   const payingAccountId = fundPick?.accountId ?? accountId;
   const selectedAccount = accounts.find((a) => a.id === payingAccountId);
   const totalAvailable = accumulatedTotal(accounts);
+  const maximum = isAccumulated
+    ? maxAvailable(outstandingBalance, totalAvailable)
+    : maxAvailable(outstandingBalance, selectedAccount?.currentBalance ?? 0, fundPick ? fundHeld : outstandingBalance);
   const portions = isAccumulated && amount > 0 ? splitAcrossAccounts(accounts, amount) : null;
 
   async function handleSave() {
@@ -171,6 +175,8 @@ export function AddPaymentSheet({ visible, onClose, onSuccess, debtId, creditor,
               value={customAmount}
               onChange={setCustomAmount}
               error={errors.amount}
+              maxAmount={maximum}
+              maxDisabled={saving}
               autoFocus
             />
           )}

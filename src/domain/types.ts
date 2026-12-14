@@ -171,7 +171,11 @@ export interface DebtPayment extends AuditFields, LocalSyncFields {
   /** null = paid before the debt was tracked: history only, no account was touched. */
   accountId: string | null;
 }
-export interface CreateDebtPaymentInput { date: string; amount: number; accountId: string; }
+export interface CreateDebtPaymentInput {
+  date: string; amount: number; accountId: string;
+  /** Spend this account's reserved money in the same transaction as the payment. */
+  fundId?: string;
+}
 
 export type AllocationPeriod = 'Weekly' | 'Monthly';
 

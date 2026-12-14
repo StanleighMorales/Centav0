@@ -8,14 +8,15 @@ import { Select } from '../ui/Select';
 import { Button } from '../ui/Button';
 import { AppText } from '../ui/AppText';
 import { Amount } from '../ui/Amount';
-import { categoryRepo, fundRepo } from '../../repositories';
+import { categoryRepo, debtRepo, debtPaymentRepo, fundRepo } from '../../repositories';
 import { isSpending } from '../../utils/accounts';
 import { freeIn, fundTotal } from '../../utils/funds';
 import { formatPHP } from '../../utils/currency';
+import { nowIso } from '../../utils/date';
 import { theme, makeStyles, useTheme } from '../../theme';
-import type { Account, Category, Fund } from '../../domain/types';
+import type { Account, Category, Debt, DebtType, Fund } from '../../domain/types';
 
-type Mode = 'detail' | 'allocate' | 'spend';
+type Mode = 'detail' | 'allocate' | 'spend' | 'edit';
 
 type Props = {
   fund: Fund | null;
@@ -33,7 +34,12 @@ export function FundSheet({ fund: openFund, funds, accounts, onClose, onSuccess,
   const [mode, setMode] = useState<Mode>('detail');
   const [accountId, setAccountId] = useState<string | null>(null);
   const [amount, setAmount] = useState(0);
+  const [editName, setEditName] = useState('');
+  const [editAmounts, setEditAmounts] = useState<Record<string, number>>({});
   const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [purpose, setPurpose] = useState<'expense' | DebtType | null>(null);
+  const [debtId, setDebtId] = useState<string | null>(null);
+  const [debts, setDebts] = useState<Debt[]>([]);
   const [note, setNote] = useState('');
   const [categories, setCategories] = useState<Category[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -48,7 +54,11 @@ export function FundSheet({ fund: openFund, funds, accounts, onClose, onSuccess,
     setAmount(0);
     setNote('');
     setErrors({});
-    if (openFund) categoryRepo.list().then((cats) => setCategories(cats.filter((c) => c.type === 'Expense')));
+    if (openFund) {
+      Promise.all([categoryRepo.list('Expense'), debtRepo.list()])
+        .then(([cats, rows]) => { setCategories(cats); setDebts(rows); })
+        .catch(() => setErrors({ amount: 'Could not load payment options. Close and try again.' }));
+    }
   }, [openFund?.id]);
 
   if (!fund) return null;
@@ -59,25 +69,63 @@ export function FundSheet({ fund: openFund, funds, accounts, onClose, onSuccess,
   const account = accounts.find((a) => a.id === accountId);
   const held = fund.holdings.find((h) => h.accountId === accountId)?.amount ?? 0;
   const limit = mode === 'allocate' ? (account ? freeIn(account, funds) : 0) : held;
+  const debt = debts.find((d) => d.id === debtId);
+  const eligibleDebts = debts.filter((d) => d.debtType === purpose && d.status !== 'Paid' && d.outstandingBalance > 0);
+  const editableAccounts = accounts.filter((a) => isSpending(a) || fund.holdings.some((h) => h.accountId === a.id));
+  const editedTotal = editableAccounts.reduce((sum, a) => sum + (editAmounts[a.id] ?? 0), 0);
 
   function open(next: Mode) {
     setMode(next);
     setAmount(0);
+    setPurpose(null);
+    setDebtId(null);
+    setCategoryId(null);
+    setNote('');
     setErrors({});
     setAccountId(next === 'allocate' ? (sources[0]?.id ?? null) : (fund!.holdings[0]?.accountId ?? null));
+    if (next === 'edit') {
+      setEditName(fund!.name);
+      setEditAmounts(Object.fromEntries(fund!.holdings.map((h) => [h.accountId, h.amount])));
+    }
+  }
+
+  async function handleEdit() {
+    if (!editName.trim()) { setErrors({ name: 'Give the fund a name' }); return; }
+    setSaving(true);
+    try {
+      await fundRepo.update(fund!.id, {
+        name: editName,
+        holdings: editableAccounts.map((a) => ({ accountId: a.id, amount: editAmounts[a.id] ?? 0 })),
+      });
+      onSuccess();
+      onClose();
+    } catch (e) {
+      setErrors({ edit: e instanceof Error ? e.message : 'Could not save fund' });
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function handleSave() {
     const errs: Record<string, string> = {};
-    if (amount <= 0) errs.amount = 'Enter an amount';
+    if (!Number.isFinite(amount) || amount <= 0) errs.amount = 'Enter an amount';
     else if (amount > limit) errs.amount = `Only ${formatPHP(Math.max(0, limit))} available`;
     if (!accountId) errs.accountId = 'Select an account';
-    if (mode === 'spend' && !categoryId) errs.categoryId = 'Select a category';
+    if (mode === 'spend') {
+      if (!purpose) errs.purpose = 'Choose what this money is paying for';
+      else if (purpose === 'expense') {
+        if (!categoryId) errs.categoryId = 'Select a category';
+      } else {
+        if (!debt || !eligibleDebts.some((d) => d.id === debt.id)) errs.debtId = 'Select a debt to repay';
+        else if (amount > debt.outstandingBalance) errs.amount = 'Payment is more than the remaining debt';
+      }
+    }
     if (Object.keys(errs).length > 0) { setErrors(errs); return; }
     setSaving(true);
     try {
       if (mode === 'allocate') await fundRepo.allocate(fund!.id, accountId!, amount);
-      else await fundRepo.spend(fund!.id, { accountId: accountId!, amount, categoryId: categoryId!, note: note.trim() || fund!.name });
+      else if (purpose === 'expense') await fundRepo.spend(fund!.id, { accountId: accountId!, amount, categoryId: categoryId!, note: note.trim() || fund!.name });
+      else await debtPaymentRepo.create(debtId!, { accountId: accountId!, amount, date: nowIso(), fundId: fund!.id });
       onSuccess();
       onClose();
     } catch (e) {
@@ -87,11 +135,11 @@ export function FundSheet({ fund: openFund, funds, accounts, onClose, onSuccess,
     }
   }
 
-  const title = mode === 'detail' ? fund.name : mode === 'allocate' ? `Allocate to ${fund.name}` : `Spend from ${fund.name}`;
+  const title = mode === 'detail' ? fund.name : mode === 'edit' ? 'Edit Fund' : mode === 'allocate' ? `Allocate to ${fund.name}` : `Spend from ${fund.name}`;
 
   return (
     <BottomSheet visible={openFund !== null} onClose={onClose} title={title}>
-      <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      <ScrollView key={mode} contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         {mode === 'detail' ? (
           <>
             <View style={styles.headline}>
@@ -123,14 +171,40 @@ export function FundSheet({ fund: openFund, funds, accounts, onClose, onSuccess,
               />
               <Button label="Spend" onPress={() => open('spend')} disabled={total <= 0} style={styles.action} />
             </View>
+            <Button label="Edit Fund" variant="secondary" onPress={() => open('edit')} />
             <Button label="Delete Fund" variant="ghost" onPress={() => onDelete(fund)} />
+          </>
+        ) : mode === 'edit' ? (
+          <>
+            <AppTextInput label="Name" value={editName} onChangeText={setEditName} error={errors.name} />
+            <AppText variant="bodySm" color="textMuted">Set the total you want reserved in each account. Lower an amount to return money to your free balance, or set it to zero to release it all.</AppText>
+            {editableAccounts.map((a) => {
+              const previous = fund.holdings.find((h) => h.accountId === a.id)?.amount ?? 0;
+              const next = editAmounts[a.id] ?? 0;
+              const available = isSpending(a) ? Math.max(0, freeIn(a, funds) + previous) : previous;
+              return (
+                <View key={a.id} style={styles.editAccount}>
+                  <AmountInput label={`Reserved in ${a.name}`} value={next} onChange={(value) => setEditAmounts((current) => ({ ...current, [a.id]: value }))} />
+                  <AppText variant="bodySm" color={next > previous && next > available ? 'negative' : 'textMuted'}>
+                    {formatPHP(available)} available for this fund · {formatPHP(freeIn(a, funds) + previous - next)} free after saving
+                  </AppText>
+                </View>
+              );
+            })}
+            <View style={styles.line}>
+              <AppText variant="bodySm" color="textSecondary">Total reserved after saving</AppText>
+              <Amount value={editedTotal} color="alloc" />
+            </View>
+            {errors.edit ? <AppText variant="bodySm" color="negative">{errors.edit}</AppText> : null}
+            <Button label="Save changes" onPress={handleEdit} loading={saving} />
+            <Button label="Cancel" variant="ghost" onPress={() => setMode('detail')} disabled={saving} />
           </>
         ) : (
           <>
             <AppText variant="bodySm" color="textMuted">
               {mode === 'allocate'
                 ? 'The money stays in the account. It just stops counting toward your Balance.'
-                : 'Records an expense from the account, paid with this fund.'}
+                : 'Choose what you are paying for. Repayments update the selected debt and its payment history.'}
             </AppText>
             <AmountInput label="Amount" value={amount} onChange={setAmount} error={errors.amount} />
             <Select
@@ -147,13 +221,41 @@ export function FundSheet({ fund: openFund, funds, accounts, onClose, onSuccess,
             {mode === 'spend' ? (
               <>
                 <Select
+                  label="What are you paying for?"
+                  options={[
+                    { label: 'Everyday expense', value: 'expense' },
+                    { label: 'Credit repayment', value: 'Credit' },
+                    { label: 'Loan repayment', value: 'Loan' },
+                    { label: 'Other debt repayment', value: 'Custom' },
+                  ]}
+                  value={purpose}
+                  onChange={(value) => { setPurpose(value as 'expense' | DebtType); setDebtId(null); setErrors({}); }}
+                  placeholder="Choose a payment purpose…"
+                  error={errors.purpose}
+                />
+                {purpose === 'expense' ? <Select
                   label="Category"
                   options={categories.map((c) => ({ label: c.name, value: c.id }))}
                   value={categoryId}
                   onChange={setCategoryId}
                   error={errors.categoryId}
-                />
-                <AppTextInput label="Note (optional)" value={note} onChangeText={setNote} placeholder={fund.name} />
+                /> : null}
+                {purpose && purpose !== 'expense' ? (
+                  <>
+                    <Select
+                      label={purpose === 'Credit' ? 'Credit to repay' : purpose === 'Loan' ? 'Loan to repay' : 'Debt to repay'}
+                      options={eligibleDebts.map((d) => ({ label: `${d.creditor} (${formatPHP(d.outstandingBalance)} left)`, value: d.id }))}
+                      value={debtId}
+                      onChange={setDebtId}
+                      error={errors.debtId}
+                    />
+                    {eligibleDebts.length === 0 ? <AppText variant="bodySm" color="textMuted">No unpaid debts of this type. Add one in Ledger first.</AppText> : null}
+                    {debt && amount > 0 && amount <= debt.outstandingBalance ? (
+                      <AppText variant="bodySm" color="textSecondary">{debt.creditor} after payment: {formatPHP(debt.outstandingBalance - amount)} remaining</AppText>
+                    ) : null}
+                  </>
+                ) : null}
+                {purpose === 'expense' ? <AppTextInput label="Note (optional)" value={note} onChangeText={setNote} placeholder={fund.name} /> : null}
               </>
             ) : null}
             {account && amount > 0 && amount <= limit ? (
@@ -164,7 +266,7 @@ export function FundSheet({ fund: openFund, funds, accounts, onClose, onSuccess,
                 </AppText>
               </View>
             ) : null}
-            <Button label={mode === 'allocate' ? 'Allocate' : 'Spend'} onPress={handleSave} loading={saving} />
+            <Button label={mode === 'allocate' ? 'Allocate' : purpose && purpose !== 'expense' ? 'Record repayment' : 'Record expense'} onPress={handleSave} loading={saving} disabled={mode === 'spend' && !purpose} />
             <Button label="Back" variant="ghost" onPress={() => setMode('detail')} />
           </>
         )}
@@ -195,6 +297,7 @@ const useStyles = makeStyles((c) => ({
   },
   actions: { flexDirection: 'row', gap: theme.spacing[3] },
   action: { flex: 1 },
+  editAccount: { gap: theme.spacing[2] },
   preview: {
     backgroundColor: c.bgSurface,
     borderRadius: theme.radius.md,

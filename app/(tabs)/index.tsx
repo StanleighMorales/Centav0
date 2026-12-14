@@ -23,6 +23,7 @@ import { AccountCarousel } from '../../src/components/dashboard/AccountCarousel'
 import { NoticeCard } from '../../src/components/dashboard/NoticeCard';
 import { FundSheet } from '../../src/components/funds/FundSheet';
 import { NewFundSheet } from '../../src/components/funds/NewFundSheet';
+import { QuickActions } from '../../src/components/dashboard/QuickActions';
 import { accountRepo, categoryRepo, transactionRepo, debtPaymentRepo, fundRepo, getSetting, setSetting } from '../../src/repositories';
 import { inRange, periodRangeIso, type Period } from '../../src/utils/date';
 import { formatPHP, formatAmount, HIDDEN_AMOUNT } from '../../src/utils/currency';
@@ -137,8 +138,9 @@ export default function DashboardScreen() {
     });
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // quiet: refresh in place (no full-screen loader), so a quick button tap keeps the scroll position.
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     const stuck = await materializeRecurringTransactions();
     // ponytail: sequential to avoid expo-sqlite concurrent promise queue bug
     const accs = await accountRepo.list();
@@ -515,7 +517,17 @@ export default function DashboardScreen() {
         onSuccess={load}
       />
 
-      <NewFundSheet visible={newFundVisible} onClose={() => setNewFundVisible(false)} onSuccess={load} />
+      <QuickActions accounts={accounts} funds={funds} onRecorded={() => load(true)} />
+
+      <NewFundSheet
+        visible={newFundVisible}
+        onClose={() => setNewFundVisible(false)}
+        // Open the fund (new, or the existing one with that name) so money can go straight into it.
+        onSuccess={async (fundId) => {
+          await load();
+          setOpenFund((await fundRepo.list()).find((f) => f.id === fundId) ?? null);
+        }}
+      />
 
       <FundSheet
         fund={openFund}

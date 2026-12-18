@@ -4,6 +4,7 @@ import { nowIso } from '../../utils/date';
 import { roundCentavos } from '../../utils/currency';
 import { FIXED_USER_ID } from '../../constants/user';
 import { syncLinkedCreditDebt } from './creditSync';
+import { takeFromFund, returnToFund } from './fundHoldings';
 import type { DebtPayment, CreateDebtPaymentInput } from '../../domain/types';
 
 type DebtPaymentFilter = { from?: string; to?: string };
@@ -11,7 +12,7 @@ type DebtPaymentFilter = { from?: string; to?: string };
 function rowToPayment(row: any): DebtPayment {
   return {
     id: row.id, userId: row.userId, debtId: row.debtId,
-    date: row.date, amount: row.amount, accountId: row.accountId ?? null,
+    date: row.date, amount: row.amount, accountId: row.accountId ?? null, fundId: row.fundId ?? null,
     createdAt: row.createdAt, updatedAt: row.updatedAt,
     deletedAt: row.deletedAt ?? null,
     isDirty: row.isDirty === 1, syncedAt: row.syncedAt ?? null,
@@ -71,20 +72,12 @@ export class SqliteDebtPaymentRepository {
       throw new Error('Payment exceeds account balance');
     }
     await db.withTransactionAsync(async () => {
-      if (input.fundId) {
-        // Consume the reservation atomically: a failed payment must leave the fund untouched.
-        const released = await db.runAsync(
-          `UPDATE fund_holdings SET amount = ROUND(amount - ?, 2), updatedAt = ?, isDirty = 1
-           WHERE fundId = ? AND accountId = ? AND userId = ? AND deletedAt IS NULL AND ROUND(amount, 2) >= ?
-           AND EXISTS (SELECT 1 FROM funds WHERE id = ? AND userId = ? AND deletedAt IS NULL)`,
-          [amount, now, input.fundId, input.accountId, FIXED_USER_ID, amount, input.fundId, FIXED_USER_ID],
-        );
-        if (released.changes !== 1) throw new Error('This fund cannot cover the payment from this account');
-      }
+      // Consume the reservation atomically: a failed payment must leave the fund untouched.
+      if (input.fundId) await takeFromFund(db, input.fundId, input.accountId, amount);
       await db.runAsync(
-        `INSERT INTO debt_payments (id, userId, debtId, date, amount, accountId, createdAt, updatedAt, deletedAt, isDirty, syncedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, NULL)`,
-        [id, FIXED_USER_ID, debtId, input.date, amount, input.accountId, now, now],
+        `INSERT INTO debt_payments (id, userId, debtId, date, amount, accountId, fundId, createdAt, updatedAt, deletedAt, isDirty, syncedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, NULL)`,
+        [id, FIXED_USER_ID, debtId, input.date, amount, input.accountId, input.fundId ?? null, now, now],
       );
       // Deduct from outstanding balance; mark Paid if it reaches zero
       await db.runAsync(
@@ -149,6 +142,7 @@ export class SqliteDebtPaymentRepository {
           `UPDATE accounts SET currentBalance = currentBalance + ?, updatedAt = ?, isDirty = 1 WHERE id = ? AND userId = ?`,
           [payment.amount, now, payment.accountId, FIXED_USER_ID],
         );
+        if (payment.fundId) await returnToFund(db, payment.fundId, payment.accountId, payment.amount);
       }
       if (debt?.linkedAccountId) {
         // Undo the credit this payment freed up on the card.

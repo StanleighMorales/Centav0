@@ -86,7 +86,7 @@ const otherFund = { id: 'other', name: 'Rent', holdings: [{ accountId: 'cash', a
 const debts = [{ id: 'loan', creditor: 'Loan', debtType: 'Loan', outstandingBalance: 1000, status: 'Open' }];
 const repos = {
   accountRepo: { list: async () => accounts }, categoryRepo: { list: async () => [] },
-  fundRepo: { list: async () => [fund, otherFund] }, debtRepo: { list: async () => debts },
+  fundRepo: { list: async () => [fund, otherFund], activity: async () => [] }, debtRepo: { list: async () => debts },
   transactionItemRepo: { listByTransaction: async () => [] }, lendingPersonRepo: { list: async () => [] },
 };
 const props = { visible: true, onClose() {}, onSuccess() {} };

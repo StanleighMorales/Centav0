@@ -88,11 +88,15 @@ export interface Transaction extends AuditFields, LocalSyncFields {
   settledAt: string | null;
   /** Credit purchase split over this many monthly statements. Null = paid in one. */
   installmentMonths: number | null;
+  /** The fund this expense was paid out of. Null = paid from the account's free money. */
+  fundId: string | null;
 }
 
 export interface CreateTransactionInput {
   date: string; amount: number; type: TransactionType;
   categoryId?: string; accountId: string; note?: string; receiptUri?: string; installmentMonths?: number | null;
+  /** Pay out of this fund's money in the account, in the same write as the expense. */
+  fundId?: string;
 }
 export interface UpdateTransactionInput {
   date?: string; amount?: number; type?: TransactionType;
@@ -170,6 +174,8 @@ export interface DebtPayment extends AuditFields, LocalSyncFields {
   date: string; amount: number;
   /** null = paid before the debt was tracked: history only, no account was touched. */
   accountId: string | null;
+  /** The fund this payment was paid out of, if any. */
+  fundId: string | null;
 }
 export interface CreateDebtPaymentInput {
   date: string; amount: number; accountId: string;
@@ -196,6 +202,8 @@ export interface Fund extends AuditFields, LocalSyncFields {
 }
 export interface FundHolding { accountId: string; amount: number; }
 
+/** One expense or debt repayment paid out of a fund. */
+export interface FundActivity { id: string; kind: 'expense' | 'repayment'; date: string; amount: number; accountId: string; label: string; }
 export interface AllocationProgress { allocated: number; spent: number; remaining: number; percent: number; }
 
 export interface SpentSummary { from: string; to: string; total: number; count: number; }

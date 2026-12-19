@@ -4,6 +4,7 @@ import { nowIso } from '../../utils/date';
 import { roundCentavos, formatPHP } from '../../utils/currency';
 import { FIXED_USER_ID } from '../../constants/user';
 import { syncLinkedCreditDebt } from './creditSync';
+import { takeFromFund, returnToFund } from './fundHoldings';
 import { balanceChanges, overdraws } from '../../utils/accounts';
 import type { Transaction, CreateTransactionInput, UpdateTransactionInput, TransactionFilter, CreateTransferInput } from '../../domain/types';
 
@@ -18,6 +19,7 @@ function rowToTransaction(row: any): Transaction {
     receiptUri: row.receiptUri ?? null,
     settledAt: row.settledAt ?? null,
     installmentMonths: row.installmentMonths ?? null,
+    fundId: row.fundId ?? null,
     createdAt: row.createdAt, updatedAt: row.updatedAt,
     deletedAt: row.deletedAt ?? null,
     isDirty: row.isDirty === 1, syncedAt: row.syncedAt ?? null,
@@ -90,13 +92,15 @@ export class SqliteTransactionRepository {
       if (!account) throw new Error(`Account ${input.accountId} not found`);
       if (amount > roundCentavos(account.currentBalance)) throw notEnough(account);
     }
+    if (input.fundId && input.type !== 'Expense') throw new Error('Only expenses can be paid from a fund');
     await db.withTransactionAsync(async () => {
+      if (input.fundId) await takeFromFund(db, input.fundId, input.accountId, amount);
       await db.runAsync(
-        `INSERT INTO transactions (id, userId, date, amount, type, categoryId, accountId, toAccountId, note, receiptUri, installmentMonths, createdAt, updatedAt, deletedAt, isDirty, syncedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, NULL, 1, NULL)`,
+        `INSERT INTO transactions (id, userId, date, amount, type, categoryId, accountId, toAccountId, note, receiptUri, installmentMonths, fundId, createdAt, updatedAt, deletedAt, isDirty, syncedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, 1, NULL)`,
         [
           id, FIXED_USER_ID, input.date, amount, input.type, input.categoryId ?? null, input.accountId,
-          input.note ?? null, input.receiptUri ?? null, input.installmentMonths ?? null, now, now,
+          input.note ?? null, input.receiptUri ?? null, input.installmentMonths ?? null, input.fundId ?? null, now, now,
         ],
       );
       await db.runAsync(
@@ -182,7 +186,17 @@ export class SqliteTransactionRepository {
       if (!account) throw new Error(`Account ${accountId} not found`);
       if (overdraws(account.currentBalance, change)) throw notEnough(account);
     }
+    // A fund-paid expense keeps its fund in step: the old amount goes back, the new one comes out.
+    // Changed to income, it stops being fund spending. A deleted fund already released its money: leave it be.
+    const fundLive = existing.fundId
+      ? (await db.getFirstAsync<any>(`SELECT 1 FROM funds WHERE id = ? AND userId = ? AND deletedAt IS NULL`, [existing.fundId, FIXED_USER_ID])) != null
+      : false;
+    const newFundId = fundLive && newType === 'Expense' ? existing.fundId : fundLive ? null : existing.fundId;
     await db.withTransactionAsync(async () => {
+      if (fundLive) {
+        await returnToFund(db, existing.fundId!, existing.accountId, existing.amount);
+        if (newFundId) await takeFromFund(db, newFundId, newAccountId, newAmount);
+      }
       // Reverse old effect on old account
       await db.runAsync(
         `UPDATE accounts SET currentBalance = currentBalance + ?, updatedAt = ?, isDirty = 1 WHERE id = ? AND userId = ?`,
@@ -195,7 +209,7 @@ export class SqliteTransactionRepository {
       );
       await db.runAsync(
         `UPDATE transactions SET date = ?, amount = ?, type = ?, categoryId = ?, accountId = ?, note = ?, receiptUri = ?,
-           installmentMonths = ?, updatedAt = ?, isDirty = 1
+           installmentMonths = ?, fundId = ?, updatedAt = ?, isDirty = 1
          WHERE id = ? AND userId = ?`,
         [
           input.date ?? existing.date, newAmount, newType,
@@ -203,7 +217,7 @@ export class SqliteTransactionRepository {
           'note' in input ? (input.note ?? null) : existing.note,
           'receiptUri' in input ? (input.receiptUri ?? null) : existing.receiptUri,
           'installmentMonths' in input ? (input.installmentMonths ?? null) : existing.installmentMonths,
-          now, id, FIXED_USER_ID,
+          newFundId, now, id, FIXED_USER_ID,
         ],
       );
       await syncLinkedCreditDebt(db, existing.accountId);
@@ -245,6 +259,8 @@ export class SqliteTransactionRepository {
           `UPDATE accounts SET currentBalance = currentBalance + ?, updatedAt = ?, isDirty = 1 WHERE id = ? AND userId = ?`,
           [-delta(existing.type, existing.amount), now, existing.accountId, FIXED_USER_ID],
         );
+        // Undoing fund spending refills the fund, so the refund doesn't land in free money.
+        if (existing.fundId) await returnToFund(db, existing.fundId, existing.accountId, existing.amount);
         await syncLinkedCreditDebt(db, existing.accountId);
       }
     });

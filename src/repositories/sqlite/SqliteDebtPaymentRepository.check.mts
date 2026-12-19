@@ -34,6 +34,7 @@ function load(file: string): any {
     './SqliteDebtRepository': { computeStatus: (n: number) => n <= 0 ? 'Paid' : 'Open' },
   };
   if (file !== './creditSync.ts') dependencies['./creditSync'] = load('./creditSync.ts');
+  if (file === './SqliteDebtPaymentRepository.ts') dependencies['./fundHoldings'] = load('./fundHoldings.ts');
   vm.runInNewContext(compiled, { exports, require: (name: string) => dependencies[name] ?? require(name) });
   return exports;
 }
@@ -43,8 +44,9 @@ sqlite.exec(`
   CREATE TABLE accounts (id TEXT PRIMARY KEY, userId TEXT, currentBalance REAL, creditLimit REAL, dueDay INTEGER, updatedAt TEXT, isDirty INTEGER, deletedAt TEXT);
   CREATE TABLE debts (id TEXT PRIMARY KEY, userId TEXT, originalAmount REAL, outstandingBalance REAL, linkedAccountId TEXT, status TEXT, dueDate TEXT, updatedAt TEXT, isDirty INTEGER, deletedAt TEXT);
   CREATE TABLE funds (id TEXT PRIMARY KEY, userId TEXT, deletedAt TEXT);
+  CREATE TABLE transactions (id TEXT, userId TEXT, settledAt TEXT, settledPaymentId TEXT, updatedAt TEXT, isDirty INTEGER);
   CREATE TABLE fund_holdings (fundId TEXT, accountId TEXT, userId TEXT, amount REAL, updatedAt TEXT, isDirty INTEGER, deletedAt TEXT);
-  CREATE TABLE debt_payments (id TEXT PRIMARY KEY, userId TEXT, debtId TEXT, date TEXT, amount REAL, accountId TEXT, createdAt TEXT, updatedAt TEXT, deletedAt TEXT, isDirty INTEGER, syncedAt TEXT);
+  CREATE TABLE debt_payments (id TEXT PRIMARY KEY, userId TEXT, debtId TEXT, date TEXT, amount REAL, accountId TEXT, fundId TEXT, createdAt TEXT, updatedAt TEXT, deletedAt TEXT, isDirty INTEGER, syncedAt TEXT);
 `);
 function reset(linked = false) {
   sqlite.exec('DELETE FROM accounts; DELETE FROM debts; DELETE FROM funds; DELETE FROM fund_holdings; DELETE FROM debt_payments;');
@@ -90,6 +92,11 @@ sqlite.exec("CREATE TRIGGER fail_payment BEFORE INSERT ON debt_payments BEGIN SE
 await assert.rejects(pay(2000));
 assert.deepEqual(balances(), { account: 5000, debt: 8000, held: 4200, payments: 0 }, 'failed payment rolls back the reservation release');
 sqlite.exec('DROP TRIGGER fail_payment');
+
+reset();
+const paid = await pay(2000);
+await repo.softDelete(paid.id);
+assert.deepEqual(balances(), { account: 5000, debt: 8000, held: 4200, payments: 1 }, 'deleting a fund payment refills the fund, not free money');
 
 reset();
 await repo.create('debt', { accountId: 'cash', date: now, amount: 100 });

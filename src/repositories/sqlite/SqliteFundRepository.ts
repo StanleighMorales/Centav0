@@ -6,7 +6,7 @@ import { isSpending } from '../../utils/accounts';
 import { FIXED_USER_ID } from '../../constants/user';
 import { SqliteAccountRepository } from './SqliteAccountRepository';
 import { SqliteTransactionRepository } from './SqliteTransactionRepository';
-import type { Fund, FundHolding } from '../../domain/types';
+import type { Fund, FundActivity, FundHolding } from '../../domain/types';
 
 const accounts = new SqliteAccountRepository();
 const transactions = new SqliteTransactionRepository();
@@ -139,12 +139,23 @@ export class SqliteFundRepository {
     if (!holding || amount > roundCentavos(holding.amount)) {
       throw new Error(`Only ${formatPHP(holding?.amount ?? 0)} left in this fund here`);
     }
-    // ponytail: two writes, not one transaction — transactions.create opens its own. Expense first, so a failure
-    // there changes nothing; a failure after leaves the fund holding a little extra, never money missing.
-    await transactions.create({ type: 'Expense', date: nowIso(), amount, accountId: input.accountId, categoryId: input.categoryId, note: input.note });
-    await db.runAsync(
-      `UPDATE fund_holdings SET amount = ROUND(amount - ?, 2), updatedAt = ?, isDirty = 1 WHERE fundId = ? AND accountId = ?`,
-      [amount, nowIso(), fundId, input.accountId],
+    // The expense and the fund deduction are one write, and the expense remembers its fund.
+    await transactions.create({ type: 'Expense', date: nowIso(), amount, accountId: input.accountId, categoryId: input.categoryId, note: input.note, fundId });
+  }
+
+  /** Expenses and debt repayments paid out of this fund, newest first. */
+  async activity(fundId: string): Promise<FundActivity[]> {
+    const db = await getDatabase();
+    return db.getAllAsync<FundActivity>(
+      `SELECT t.id, 'expense' AS kind, t.date, t.amount, t.accountId, COALESCE(NULLIF(t.note, ''), c.name, 'Expense') AS label
+       FROM transactions t LEFT JOIN categories c ON c.id = t.categoryId
+       WHERE t.fundId = ? AND t.userId = ? AND t.deletedAt IS NULL
+       UNION ALL
+       SELECT p.id, 'repayment' AS kind, p.date, p.amount, p.accountId, d.creditor AS label
+       FROM debt_payments p JOIN debts d ON d.id = p.debtId
+       WHERE p.fundId = ? AND p.userId = ? AND p.deletedAt IS NULL
+       ORDER BY date DESC`,
+      [fundId, FIXED_USER_ID, fundId, FIXED_USER_ID],
     );
   }
 

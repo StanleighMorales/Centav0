@@ -480,6 +480,16 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    name: '023_fund_activity',
+    up: async (db) => {
+      // Which fund paid: lets a fund list its activity, and lets undo/edit put the money back in the fund.
+      await db.execAsync(`
+        ALTER TABLE transactions ADD COLUMN fundId TEXT;
+        ALTER TABLE debt_payments ADD COLUMN fundId TEXT;
+      `);
+    },
+  },
 ];
 
 /** Highest migration this app build knows how to run — stamped into backup filenames. */

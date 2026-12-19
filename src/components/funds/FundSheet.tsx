@@ -12,10 +12,10 @@ import { categoryRepo, debtRepo, debtPaymentRepo, fundRepo } from '../../reposit
 import { isSpending } from '../../utils/accounts';
 import { freeIn, fundTotal } from '../../utils/funds';
 import { formatPHP } from '../../utils/currency';
-import { nowIso } from '../../utils/date';
+import { nowIso, displayDate } from '../../utils/date';
 import { maxAvailable } from '../../utils/amountLimits';
 import { theme, makeStyles, useTheme } from '../../theme';
-import type { Account, Category, Debt, DebtType, Fund } from '../../domain/types';
+import type { Account, Category, Debt, DebtType, Fund, FundActivity } from '../../domain/types';
 
 type Mode = 'detail' | 'allocate' | 'spend' | 'edit';
 
@@ -43,6 +43,7 @@ export function FundSheet({ fund: openFund, funds, accounts, onClose, onSuccess,
   const [debts, setDebts] = useState<Debt[]>([]);
   const [note, setNote] = useState('');
   const [categories, setCategories] = useState<Category[]>([]);
+  const [activity, setActivity] = useState<FundActivity[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   // Keep showing the last fund while the sheet animates closed.
@@ -56,8 +57,8 @@ export function FundSheet({ fund: openFund, funds, accounts, onClose, onSuccess,
     setNote('');
     setErrors({});
     if (openFund) {
-      Promise.all([categoryRepo.list('Expense'), debtRepo.list()])
-        .then(([cats, rows]) => { setCategories(cats); setDebts(rows); })
+      Promise.all([categoryRepo.list('Expense'), debtRepo.list(), fundRepo.activity(openFund.id)])
+        .then(([cats, rows, spent]) => { setCategories(cats); setDebts(rows); setActivity(spent); })
         .catch(() => setErrors({ amount: 'Could not load payment options. Close and try again.' }));
     }
   }, [openFund?.id]);
@@ -165,6 +166,20 @@ export function FundSheet({ fund: openFund, funds, accounts, onClose, onSuccess,
             ) : (
               <AppText variant="bodySm" color="textMuted">Empty. Allocate money from an account to start.</AppText>
             )}
+            {activity.length > 0 ? (
+              <View>
+                <AppText variant="labelSm" color="textMuted" style={styles.label}>ACTIVITY</AppText>
+                {activity.map((a) => (
+                  <View key={a.id} style={styles.line}>
+                    <View style={styles.activityText}>
+                      <AppText variant="bodySm" numberOfLines={1}>{a.kind === 'repayment' ? `Repaid ${a.label}` : a.label}</AppText>
+                      <AppText variant="labelSm" color="textMuted">{displayDate(a.date)} · {name(a.accountId)}</AppText>
+                    </View>
+                    <Amount value={-a.amount} semanticColor={false} />
+                  </View>
+                ))}
+              </View>
+            ) : null}
             <View style={styles.actions}>
               <Button
                 label="Allocate"
@@ -299,6 +314,7 @@ const useStyles = makeStyles((c) => ({
     borderTopWidth: 1,
     borderTopColor: c.borderDefault,
   },
+  activityText: { flex: 1, minWidth: 0, marginRight: theme.spacing[3] },
   actions: { flexDirection: 'row', gap: theme.spacing[3] },
   action: { flex: 1 },
   editAccount: { gap: theme.spacing[2] },

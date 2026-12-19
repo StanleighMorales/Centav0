@@ -71,7 +71,7 @@ function harness(relativeFile: string, repos: any) {
     },
     async settle(props: any) {
       // Let the components' sequential repository reads settle before inspecting their next render.
-      for (let i = 0; i < 8; i++) await Promise.resolve();
+      for (let i = 0; i < 20; i++) await Promise.resolve();
       this.render(props);
     },
   };
@@ -157,6 +157,44 @@ const incomeEditProps = { ...props, initial: { ...editProps.initial, type: 'Inco
 expense.render(incomeEditProps); await expense.settle(incomeEditProps);
 expense.find('Segmented').onChange('Expense'); expense.render(incomeEditProps);
 assert.equal(expense.find('AmountInput').maxAmount, 4800, 'changing income into an expense first reverses the original income');
+
+// Paying from a fund: capped by the fund, saved against its account, and kept on the fund when edited.
+const writes: any[] = [];
+const savingRepos = { ...repos, transactionRepo: {
+  create: async (input: any) => { writes.push(input); return { id: 'new' }; },
+  update: async (_: string, input: any) => { writes.push(input); return { id: 'expense' }; },
+}, transactionItemRepo: { listByTransaction: async () => [], replaceForTransaction: async () => {} } };
+const source = (p: any) => p.label === 'Account';
+const save = (p: any) => typeof p.label === 'string' && p.label.startsWith('Save');
+const fromFund = harness('../dashboard/AddTransactionSheet.tsx', savingRepos);
+fromFund.render(props); await fromFund.settle(props);
+assert.ok(fromFund.find('Select', source).options.some((o: any) => o.value === 'fund:fund:cash'), 'funds are offered for new expenses');
+fromFund.find('Select', source).onChange('fund:fund:cash');
+fromFund.find('Select', (p) => p.label === 'Category').onChange('food');
+fromFund.render(props);
+assert.equal(fromFund.find('AmountInput').maxAmount, 4200, 'Max is what the fund holds, not the account balance');
+fromFund.find('AmountInput').onChange(4200.01); fromFund.render(props);
+await fromFund.find('Button', save).onPress(); fromFund.render(props);
+assert.equal(writes.length, 0, 'more than the fund holds is refused');
+assert.match(fromFund.find('AmountInput').error, /left in Loan/);
+fromFund.find('AmountInput').onChange(100); fromFund.render(props);
+await fromFund.find('Button', save).onPress();
+assert.equal(writes[0].accountId, 'cash'); assert.equal(writes[0].fundId, 'fund'); assert.equal(writes[0].amount, 100);
+fromFund.find('Segmented').onChange('Income'); fromFund.render(props);
+assert.equal(fromFund.find('Select', source).value, 'cash', 'income falls back to the account holding the fund');
+assert.ok(!fromFund.find('Select', source).options.some((o: any) => o.value.startsWith('fund:')), 'funds are not offered for income');
+fromFund.find('Segmented').onChange('Expense'); fromFund.render(props);
+fromFund.find('Select', (p) => p.label === 'Category').onChange('food'); fromFund.render(props);
+await fromFund.find('Button', save).onPress();
+assert.equal(writes[1].accountId, 'cash'); assert.equal(writes[1].fundId, undefined, 'an ordinary account expense names no fund');
+
+const fundEdit = harness('../dashboard/AddTransactionSheet.tsx', savingRepos);
+const fundEditProps = { ...props, initial: { ...editProps.initial, fundId: 'fund' } };
+fundEdit.render(fundEditProps); await fundEdit.settle(fundEditProps);
+assert.equal(fundEdit.find('AmountInput').maxAmount, 4400, 'editing adds the old amount back to the fund');
+const deletedFundProps = { ...props, initial: { ...editProps.initial, fundId: 'gone' } };
+fundEdit.render(deletedFundProps); await fundEdit.settle(deletedFundProps);
+assert.equal(fundEdit.find('AmountInput').maxAmount, 5200, 'a deleted fund no longer limits the edit');
 
 const quick = harness('../dashboard/QuickActionSheet.tsx', repos);
 const quickProps = { ...props, initial: null, accounts, funds: [fund], onSave() {}, onDelete() {} };

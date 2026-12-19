@@ -16,14 +16,15 @@ import { CategorySheet } from '../categories/CategorySheet';
 import { AddAccountSheet } from '../accounts/AddAccountSheet';
 import { VoiceInputButton } from './VoiceInputButton';
 import { parseVoiceCommand, parseVoiceTransaction, type VoiceCommand } from '../../utils/voiceTransaction';
-import { accountRepo, categoryRepo, debtRepo, transactionRepo, transactionItemRepo } from '../../repositories';
+import { accountRepo, categoryRepo, debtRepo, fundRepo, transactionRepo, transactionItemRepo } from '../../repositories';
 import { nowIso } from '../../utils/date';
 import { scanReceipt } from '../../utils/receiptScan';
 import { formatPHP } from '../../utils/currency';
 import { maxAvailable } from '../../utils/amountLimits';
 import { ACCUMULATED_ID, accumulatedTotal, splitAcrossAccounts } from '../../utils/accumulated';
+import { fundSourceOptions, parseFundSource } from '../../utils/funds';
 import { theme, makeStyles, useTheme } from '../../theme';
-import type { Account, Category, Debt, Transaction, TransactionItemInput } from '../../domain/types';
+import type { Account, Category, Debt, Fund, Transaction, TransactionItemInput } from '../../domain/types';
 
 type Props = {
   visible: boolean;
@@ -54,6 +55,7 @@ export function AddTransactionSheet({ visible, onClose, onSuccess, initial, lock
   const [categories, setCategories] = useState<Category[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [debts, setDebts] = useState<Debt[]>([]);
+  const [funds, setFunds] = useState<Fund[]>([]);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [categorySheetVisible, setCategorySheetVisible] = useState(false);
@@ -87,6 +89,7 @@ export function AddTransactionSheet({ visible, onClose, onSuccess, initial, lock
       const accs = await accountRepo.list();
       setCategories(cats);
       setAccounts(accs);
+      setFunds(await fundRepo.list());
       if (onVoiceCommand) setDebts(await debtRepo.list());
       if (initial) {
         setAmount(initial.amount);
@@ -143,6 +146,8 @@ export function AddTransactionSheet({ visible, onClose, onSuccess, initial, lock
     setType(t);
     setCategoryId(null);
     if (t === 'Income' && accountId === ACCUMULATED_ID) setAccountId(accounts[0]?.id ?? null);
+    // Income can't go into a fund, so fall back to the account holding it.
+    else if (t === 'Income' && fundPick) setAccountId(fundPick.accountId);
   }
 
   // Voice only prefills the form; the user still reviews and taps Save.
@@ -166,19 +171,27 @@ export function AddTransactionSheet({ visible, onClose, onSuccess, initial, lock
   const parsedMonths = parseInt(monthsText, 10);
   const months = onCredit && parsedMonths >= 1 && parsedMonths <= 60 ? parsedMonths : 1;
   const isAccumulated = accountId === ACCUMULATED_ID;
-  // Accumulated Balance is a virtual source: new expenses only, split across real accounts.
-  const allowAccumulated = type === 'Expense' && !initial;
-  const selectedAccount = accounts.find((a) => a.id === accountId);
+  // Accumulated Balance and funds are virtual sources: new expenses only.
+  const allowVirtualSources = type === 'Expense' && !initial;
+  const fundPick = accountId ? parseFundSource(accountId) : null;
+  const payingAccountId = fundPick?.accountId ?? accountId;
+  const selectedAccount = accounts.find((a) => a.id === payingAccountId);
+  // Editing keeps the expense on the fund that paid for it. A deleted fund isn't listed, so that edit is an ordinary one.
+  const payingFund = type === 'Expense' ? funds.find((f) => f.id === (fundPick?.fundId ?? initial?.fundId)) : undefined;
   const reversedAmount = initial && initial.accountId === accountId
     ? initial.type === 'Expense' ? initial.amount : initial.type === 'Income' ? -initial.amount : 0
     : 0;
-  const maximum = type === 'Expense'
-    ? isAccumulated ? maxAvailable(accumulatedTotal(accounts)) : maxAvailable((selectedAccount?.currentBalance ?? 0) + reversedAmount)
-    : undefined;
+  const fundAvailable = Math.round(((payingFund?.holdings.find((h) => h.accountId === payingAccountId)?.amount ?? 0) + reversedAmount) * 100) / 100;
+  const accountAvailable = (selectedAccount?.currentBalance ?? 0) + reversedAmount;
+  const maximum = type !== 'Expense' ? undefined
+    : isAccumulated ? maxAvailable(accumulatedTotal(accounts))
+    : payingFund ? maxAvailable(fundAvailable, accountAvailable)
+    : maxAvailable(accountAvailable);
 
   async function handleSave() {
     const errs: Record<string, string> = {};
     if (amount <= 0) errs.amount = 'Enter an amount';
+    else if (payingFund && amount > fundAvailable) errs.amount = `Only ${formatPHP(fundAvailable)} left in ${payingFund.name} here`;
     if (!categoryId) errs.categoryId = 'Select a category';
     if (!accountId) errs.accountId = 'Select an account';
     if (onCredit && !(parsedMonths >= 1 && parsedMonths <= 60)) errs.months = 'Enter 1 to 60 months';
@@ -209,7 +222,7 @@ export function AddTransactionSheet({ visible, onClose, onSuccess, initial, lock
       } else {
         const saved = initial
           ? await transactionRepo.update(initial.id, { ...base, amount, accountId: accountId! })
-          : await transactionRepo.create({ ...base, amount, accountId: accountId! });
+          : await transactionRepo.create({ ...base, amount, accountId: payingAccountId!, fundId: fundPick?.fundId });
         if (initial || kept.length > 0) await transactionItemRepo.replaceForTransaction(saved.id, kept);
       }
       onSuccess();
@@ -267,10 +280,11 @@ export function AddTransactionSheet({ visible, onClose, onSuccess, initial, lock
               <Select
                 label="Account"
                 options={[
-                  ...(allowAccumulated
+                  ...(allowVirtualSources
                     ? [{ label: `Accumulated Balance (${formatPHP(accumulatedTotal(accounts))})`, value: ACCUMULATED_ID }]
                     : []),
                   ...accounts.map((a) => ({ label: a.name, value: a.id })),
+                  ...(allowVirtualSources ? fundSourceOptions(funds, accounts, formatPHP) : []),
                 ]}
                 value={accountId}
                 onChange={setAccountId}
@@ -287,6 +301,9 @@ export function AddTransactionSheet({ visible, onClose, onSuccess, initial, lock
             </Pressable>
           </View>
         )}
+        {initial && payingFund ? (
+          <AppText variant="bodySm" color="textMuted">Paid from {payingFund.name} fund. Saving updates the fund too.</AppText>
+        ) : null}
         {onCredit ? (
           <View style={styles.payOver}>
             <AppText variant="labelLg" color="textSecondary">Pay over</AppText>
